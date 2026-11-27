@@ -13,16 +13,20 @@
   <button data-tab="lista" class="on" aria-label="Cronologia">
     <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Cronologia</span>
   </button>
+  <button data-tab="esercizi" aria-label="Esercizi">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16M4 12h16"/></svg><span>Esercizi</span>
+  </button>
   <button data-tab="stat" aria-label="Statistiche">
     <svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg><span>Statistiche</span>
   </button>
   <button data-tab="altro" aria-label="Importa ed esporta">
-    <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg><span>Importa/Esporta</span>
+    <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg><span>Dati</span>
   </button>
 </nav>
 
 <div id="toast" role="status"></div>
 <div id="sheet" hidden></div>
+<div id="viewer" hidden></div>
 
 <script src="vendor/pdf.min.js"></script>
 <script src="vendor/pdf.worker.min.js"></script>

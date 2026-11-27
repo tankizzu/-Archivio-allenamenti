@@ -16,9 +16,12 @@ Ogni modifica caricata sul ramo `main` crea da sola un nuovo APK (GitHub Actions
   - I file con la stessa data diventano un solo allenamento (es. "Attivazione" + parte principale).
   - I file già importati vengono saltati, quindi si può reimportare tutta la cartella.
   - Per le foto mette orario e palestra del giorno della settimana (lun Piazzi, mer/ven Nervi).
-- **Cronologia** per mese, con ricerca per esercizio o argomento.
+- **Cronologia** per mese, con ricerca per esercizio o argomento; gli allenamenti con data futura stanno in cima («In programma»).
+- **Esercizi**: libreria costruita dalle scalette, con quante volte e quando li hai fatti; in Modifica si aggiungono con «Dalla libreria».
+- **Duplica** un allenamento sul prossimo lun/mer/ven, **voto** da 1 a 5 stelle, **rileggi scaletta** dai PDF.
+- **Visore** interno per foto e PDF (doppio tocco per ingrandire).
 - **Scheda allenamento** con scaletta, file (anteprima del PDF), modifica, condivisione del riepilogo.
-- **Statistiche**: allenamenti e ore per mese, argomenti più allenati, argomenti trascurati da più tempo.
+- **Statistiche**: allenamenti e ore per mese, argomenti più allenati e trascurati, media dei voti, giorni di allenamento senza scheda.
 - **Esporta** per Basket Archive (JSON), tabella CSV, copia di sicurezza e ripristino.
 
 ## Formato per Basket Archive
