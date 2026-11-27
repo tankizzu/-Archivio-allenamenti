@@ -289,7 +289,7 @@
   }
   function trainingsToAnalyze() {
     return db.allenamenti.filter(function (t) {
-      return !t.disegniFatti && (t.allegati || []).some(isPdf) && (t.blocchi || []).length && N.url((t.allegati.filter(isPdf)[0] || {}).stored);
+      return t.disegniV !== 2 && (t.allegati || []).some(isPdf) && (t.blocchi || []).length && N.url((t.allegati.filter(isPdf)[0] || {}).stored);
     });
   }
   /** Ritaglia i disegni dai PDF già importati e li collega agli esercizi della scaletta. */
@@ -299,6 +299,8 @@
     var chain = Promise.resolve(), found = 0;
     list.forEach(function (t) {
       chain = chain.then(function () {
+        // rifaccio da capo i disegni (versione nuova: con la lettura di giocatori e frecce)
+        (t.blocchi || []).forEach(function (b) { (b.disegni || []).forEach(function (dg) { N.del(dg.s); }); delete b.disegni; });
         var pdfs = t.allegati.filter(isPdf);
         return pdfs.reduce(function (c, a) {
           return c.then(function () {
@@ -317,7 +319,7 @@
               });
             }, function () {});
           });
-        }, Promise.resolve()).then(function () { t.disegniFatti = true; ui.analyzing.done++; persist(); if (stack[stack.length - 1].name === 'esercizi') render(); });
+        }, Promise.resolve()).then(function () { t.disegniFatti = true; t.disegniV = 2; ui.analyzing.done++; persist(); if (stack[stack.length - 1].name === 'esercizi') render(); });
       });
     });
     chain.then(function () { ui.analyzing = null; persist(); render(); toast(found ? found + ' disegni ritagliati e confrontati' : 'Nei PDF non ho trovato disegni'); });
@@ -523,7 +525,8 @@
           (b.fase && b.fase !== b.titolo ? '<div class="fase">' + esc(b.fase) + '</div>' : '') +
           '<button class="bt linkish" data-act="exopen" data-k="' + esc(exKey(b.titolo)) + '">' + esc(b.titolo || '—') + '</button>' + (b.descrizione ? '<div class="text">' + esc(b.descrizione) + '</div>' : '') +
           (b.varianti || []).map(function (v) { return '<div class="var">Variante: ' + esc(v) + '</div>'; }).join('') +
-          ((b.disegni || []).length ? '<div class="bthumbs">' + b.disegni.map(function (dg) { return '<button data-act="view" data-s="' + esc(dg.s) + '"><img src="' + esc(N.url(dg.s)) + '" alt="Disegno" loading="lazy"></button>'; }).join('') + '</div>' : '') + '</div></div>';
+          ((b.disegni || []).length ? '<div class="bthumbs">' + b.disegni.map(function (dg) { return '<button data-act="view" data-s="' + esc(dg.s) + '"><img src="' + esc(N.url(dg.s)) + '" alt="Disegno" loading="lazy"></button>'; }).join('') + '</div>' +
+            readingHtml(b.disegni) : '') + '</div></div>';
       }).join('') + '</div>';
     }
     if (t.note) h += '<div class="card"><h3>Note</h3><div class="text">' + esc(t.note) + '</div></div>';
@@ -541,6 +544,14 @@
       '<button class="btn danger block" style="margin-top:8px;border:0;background:none" data-act="del" data-id="' + t.id + '">Elimina allenamento</button>';
     return h;
   };
+  /** Lettura automatica dei disegni (giocatori, palla, frecce). */
+  function readingHtml(list) {
+    var withText = (list || []).filter(function (dg) { return dg.l; });
+    if (!withText.length) return '';
+    return '<details class="lettura"><summary>Lettura ' + (withText.length > 1 ? 'dei disegni' : 'del disegno') + '</summary>' +
+      withText.map(function (dg, i) { return (withText.length > 1 ? '<div class="k">Disegno ' + (i + 1) + '</div>' : '') + '<div class="text">' + esc(dg.l) + '</div>'; }).join('') +
+      '<div class="hint">Letta in automatico dal disegno: controllala.</div></details>';
+  }
   function presenceCard(t) {
     var ps = activePlayers();
     var pres = t.presenti || [];
@@ -722,7 +733,7 @@
         x.t.argomenti.forEach(function (g) { if ((e.argomenti || []).indexOf(g) < 0) (e.argomenti = e.argomenti || []).push(g); });
         e.modificato = new Date().toISOString(); m++;
       } else {
-        var t = x.t; t.id = uid(); t.creato = t.modificato = new Date().toISOString(); if (t.allegati.some(isPdf)) t.disegniFatti = true; db.allenamenti.push(t); n++;
+        var t = x.t; t.id = uid(); t.creato = t.modificato = new Date().toISOString(); if (t.allegati.some(isPdf)) { t.disegniFatti = true; t.disegniV = 2; } db.allenamenti.push(t); n++;
       }
     });
     imp.senzaData.forEach(function (x) {
@@ -766,7 +777,7 @@
       ui.eord === 'az' ? function (a, b) { return a.name.localeCompare(b.name, 'it'); } :
       function (a, b) { return b.uses.length - a.uses.length || (a.last < b.last ? 1 : -1); });
     var todo = trainingsToAnalyze();
-    if (!q && todo.length) h += '<div class="card menu"><h3>Disegni degli esercizi</h3><p>Ritaglio i disegni dai PDF di ' + todo.length + (todo.length === 1 ? ' allenamento' : ' allenamenti') + ' per confrontarli.</p>' +
+    if (!q && todo.length) h += '<div class="card menu"><h3>Disegni degli esercizi</h3><p>Ritaglio e leggo i disegni dai PDF di ' + todo.length + (todo.length === 1 ? ' allenamento' : ' allenamenti') + ': giocatori, palla, frecce.</p>' +
       (ui.analyzing ? '<div class="progress"><i style="width:' + Math.round(ui.analyzing.done / ui.analyzing.total * 100) + '%"></i></div><div class="hint">Analizzo ' + ui.analyzing.done + ' di ' + ui.analyzing.total + '…</div>' : '<button class="btn accent block" data-act="analyze">Analizza i disegni</button>') + '</div>';
     var dups = q || ui.ecat || ui.eba ? [] : duplicates(all);
     if (dups.length) {
@@ -824,6 +835,12 @@
       h += '<div class="card"><h3>Disegni</h3><div class="files">' + e.disegni.slice(0, 12).map(function (dg) {
         return '<button class="file" data-act="view" data-s="' + esc(dg.s) + '"><div class="ph"><img src="' + esc(N.url(dg.s)) + '" alt="" loading="lazy"></div></button>';
       }).join('') + '</div></div>';
+    }
+    var lt = (e.disegni || []).filter(function (dg) { return dg.l; });
+    if (lt.length) {
+      h += '<div class="card"><h3>Lettura ' + (lt.length > 1 ? 'dei disegni' : 'del disegno') + '</h3>' + lt.slice(0, 6).map(function (dg, i) {
+        return '<div class="lrow"><button class="lthumb" data-act="view" data-s="' + esc(dg.s) + '"><img src="' + esc(N.url(dg.s)) + '" alt=""></button><div class="text">' + esc(dg.l) + '</div></div>';
+      }).join('') + '<div class="hint">Letta in automatico: giocatori, palla, coni e coach sono affidabili; le frecce lette con poca sicurezza vengono solo contate.</div></div>';
     }
     if (e.desc) h += '<div class="card"><h3>Descrizione</h3><div class="text">' + esc(e.desc) + '</div></div>';
     if (vars.length) h += '<div class="card"><h3>Varianti usate</h3>' + vars.map(function (v) { return '<div class="var">' + esc(v) + '</div>'; }).join('') + '</div>';

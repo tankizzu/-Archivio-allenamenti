@@ -21,6 +21,7 @@ Ogni modifica caricata sul ramo `main` crea da sola un nuovo APK (GitHub Actions
   Nomi scritti in modo diverso («Passaggi schiacciati» / «Passaggio schiacciato», «1c1» / «1 vs 1») vengono riconosciuti come lo stesso esercizio; per quelli solo simili l'app propone «Unisci» o «Sono diversi». Si può anche unire, separare e rinominare a mano (le scalette originali non vengono toccate).
 - **Duplica** un allenamento sul prossimo lun/mer/ven, **voto** da 1 a 5 stelle, **rileggi scaletta** dai PDF.
 - **Visore** interno per foto e PDF (doppio tocco per ingrandire).
+- **Lettura dei disegni** del Creator Diagrammi (PDF fatti al PC): riconosce attaccanti col numero, difensori D1-D5, palla, coni e coach con la loro posizione (ala, punta, angolo, gomito…) e le frecce dalla forma (passaggio tratteggiato, palleggio a zig-zag, movimento, scivolamento, blocco con barra a T). Scrive una descrizione; le frecce lette con poca sicurezza vengono solo contate. Prova: `node tools/diagram_read_test.js read immagine.png` (serve `npm i pngjs`).
 - **Rosa e presenze**: tocchi i nomi dei ragazzi presenti; nelle statistiche la percentuale di presenza di ognuno. I nomi restano solo sul telefono.
 - **Lettura delle foto** dei fogli scritti a mano, sul telefono (ML Kit, senza internet né account): dalla foto prova a ricavare la scaletta, da controllare.
 - **Partite Under 15** prese da Calendari Basket: i giorni di partita non contano come allenamenti mancanti; la prossima partita compare in alto.

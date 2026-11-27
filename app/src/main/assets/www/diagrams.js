@@ -182,7 +182,17 @@ var Diagrams = (function () {
           return crop(doc, im, 360).then(function (c) {
             var sig = signature(c);
             var stored = save(c.toDataURL('image/jpeg', .82).split(',')[1]);
-            if (stored) per[k].push({ s: stored, r: sig.r, g: sig.g });
+            if (!stored) return;
+            var dg = { s: stored, r: sig.r, g: sig.g };
+            per[k].push(dg);
+            // lettura del disegno (giocatori, palla, frecce) alla misura del Creator: 680 px
+            if (!window.DiagramRead) return;
+            return crop(doc, im, 680).then(function (big) {
+              try {
+                var res = DiagramRead.read(big.getContext('2d').getImageData(0, 0, big.width, big.height));
+                if (res) dg.l = res.testo;
+              } catch (e) {}
+            });
           });
         });
       });
