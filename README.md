@@ -1,1 +1,64 @@
-# -Archivio-allenamenti
+# Archivio Allenamenti
+
+App Android per tenere la cronologia degli allenamenti dell'Under 15 Bulldogs e passarli poi a Basket Archive.
+
+## Installare l'app
+1. Apri la scheda **Releases** di questa pagina (oppure **Actions**, ultima esecuzione verde).
+2. Scarica `ArchivioAllenamenti-vN.apk` dal telefono e aprilo.
+3. Le versioni nuove si installano sopra la vecchia: i dati restano.
+
+Ogni modifica caricata sul ramo `main` crea da sola un nuovo APK (GitHub Actions).
+
+## Cosa fa
+- **Importa** PDF e foto dei fogli (anche dalla cartella di Google Drive, più file insieme).
+  - Data e titolo vengono dal nome del file: `20261124 - Passaggio (schiacciato).pdf`.
+  - Dai PDF fatti al PC legge luogo, orario, durata e la scaletta con minuti, esercizi e varianti.
+  - I file con la stessa data diventano un solo allenamento (es. "Attivazione" + parte principale).
+  - I file già importati vengono saltati, quindi si può reimportare tutta la cartella.
+  - Per le foto mette orario e palestra del giorno della settimana (lun Piazzi, mer/ven Nervi).
+- **Cronologia** per mese, con ricerca per esercizio o argomento.
+- **Scheda allenamento** con scaletta, file (anteprima del PDF), modifica, condivisione del riepilogo.
+- **Statistiche**: allenamenti e ore per mese, argomenti più allenati, argomenti trascurati da più tempo.
+- **Esporta** per Basket Archive (JSON), tabella CSV, copia di sicurezza e ripristino.
+
+## Formato per Basket Archive
+File `archivio-allenamenti-AAAA-MM-GG.json`:
+
+```json
+{
+  "formato": "archivio-allenamenti",
+  "versione": 1,
+  "esportato": "2026-11-27T14:00:00.000Z",
+  "squadra": "U15 Bulldogs",
+  "allenamenti": [
+    {
+      "id": "a…",
+      "data": "2026-11-23",
+      "stagione": "2026/27",
+      "titolo": "Passaggio (schiacciato)",
+      "squadra": "U15 Bulldogs",
+      "luogo": "Piazzi",
+      "inizio": "17:30",
+      "fine": "19:00",
+      "durata": 90,
+      "atleti": "",
+      "obiettivo": "",
+      "argomenti": ["Passaggio"],
+      "note": "",
+      "scaletta": [
+        { "ordine": 1, "fase": "Attivazione", "minuti": 15, "inizio": "17:30", "fine": "17:45",
+          "titolo": "Attivazione", "descrizione": "…", "varianti": [] }
+      ],
+      "file": ["20261124 - Passaggio (schiacciato).pdf"]
+    }
+  ]
+}
+```
+
+`file` contiene i nomi originali dei file su Drive (cartella `02 - Allenamenti`), così Basket Archive può ricollegarli.
+
+## Struttura
+- `app/src/main/java/…` — guscio Android (WebView, scelta file, salvataggio).
+- `app/src/main/assets/www/` — l'app vera: `app.js` (schermate), `parser.js` (lettura nomi file e PDF), `vendor/` (pdf.js 3.11).
+- `tools/test_parser.js` — prova del lettore PDF: `node tools/test_parser.js`.
+- I dati restano solo sul telefono (`archivio.json` nella memoria dell'app); niente login, niente server.
