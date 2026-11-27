@@ -4,7 +4,7 @@ App Android per tenere la cronologia degli allenamenti dell'Under 15 Bulldogs e 
 
 ## Installare l'app
 1. Apri la scheda **Releases** di questa pagina (oppure **Actions**, ultima esecuzione verde).
-2. Scarica `ArchivioAllenamenti-vN.apk` dal telefono e aprilo.
+2. Scarica `ArchivioAllenamenti-vN.apk` dal telefono e aprilo (serve un telefono a 64 bit).
 3. Le versioni nuove si installano sopra la vecchia: i dati restano.
 
 Ogni modifica caricata sul ramo `main` crea da sola un nuovo APK (GitHub Actions).
@@ -20,6 +20,10 @@ Ogni modifica caricata sul ramo `main` crea da sola un nuovo APK (GitHub Actions
 - **Esercizi**: libreria costruita dalle scalette, con quante volte e quando li hai fatti; in Modifica si aggiungono con «Dalla libreria».
 - **Duplica** un allenamento sul prossimo lun/mer/ven, **voto** da 1 a 5 stelle, **rileggi scaletta** dai PDF.
 - **Visore** interno per foto e PDF (doppio tocco per ingrandire).
+- **Rosa e presenze**: tocchi i nomi dei ragazzi presenti; nelle statistiche la percentuale di presenza di ognuno. I nomi restano solo sul telefono.
+- **Lettura delle foto** dei fogli scritti a mano, sul telefono (ML Kit, senza internet né account): dalla foto prova a ricavare la scaletta, da controllare.
+- **Partite Under 15** prese da Calendari Basket: i giorni di partita non contano come allenamenti mancanti; la prossima partita compare in alto.
+- **Avviso di nuova versione** dell'app, tema scuro automatico, animazioni.
 - **Scheda allenamento** con scaletta, file (anteprima del PDF), modifica, condivisione del riepilogo.
 - **Statistiche**: allenamenti e ore per mese, argomenti più allenati e trascurati, media dei voti, giorni di allenamento senza scheda.
 - **Esporta** per Basket Archive (JSON), tabella CSV, copia di sicurezza e ripristino.

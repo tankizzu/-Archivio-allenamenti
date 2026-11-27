@@ -21,3 +21,9 @@ g.trainings.forEach(t => console.log(t.date, '|', t.titolo, '|', t.luogo, t.iniz
 console.log('senza data:', g.senzaData.map(x => x.file.name));
 assert.equal(g.trainings.length, 4);
 console.log('OK');
+const h = P.parseHandText(fs.readFileSync(__dirname + '/esempio_foto.txt', 'utf8'));
+console.log(JSON.stringify(h, null, 1));
+assert.equal(h.durata, 60);
+assert.equal(h.atleti, '8-10');
+assert.equal(h.blocchi.length, 2);
+console.log('OK foto');

@@ -16,7 +16,14 @@
     del: function (s) { return A.deleteAttachment(s); },
     open: function (s) { A.openAttachment(s); },
     share: function (t) { A.shareText(t); },
-    version: function () { return A.appVersion(); }
+    version: function () { return A.appVersion(); },
+    code: function () { return A.versionCode ? A.versionCode() : 0; },
+    canOcr: function () { try { return !!(A.canOcr && A.canOcr()); } catch (e) { return false; } },
+    ocr: function (s, id) { A.ocr(s, id); },
+    fetch: function (u, id) { A.fetchAsync(u, id); },
+    openUrl: function (u) { A.openUrl(u); },
+    tick: function () { try { A.tick(); } catch (e) {} },
+    bars: function (c, dark) { try { A.setBars(c, dark); } catch (e) {} }
   } : {
     load: function () { try { return localStorage.getItem('archivio') || ''; } catch (e) { return ''; } },
     save: function (s) { try { localStorage.setItem('archivio', s); return true; } catch (e) { return false; } },
@@ -46,8 +53,20 @@
     del: function (s) { delete mem[s]; return true; },
     open: function (s) { if (mem[s]) window.open(mem[s].url); else toast('File non disponibile in questa anteprima'); },
     share: function (t) { if (navigator.clipboard) navigator.clipboard.writeText(t); toast('Testo copiato'); },
-    version: function () { return 'anteprima' ; }
+    version: function () { return 'anteprima'; },
+    code: function () { return 0; },
+    canOcr: function () { return false; },
+    ocr: function (s, id) { window.onOcr(id, false, ''); },
+    fetch: function (u, id) { fetch(u).then(function (r) { return r.ok ? r.text() : Promise.reject(); }).then(function (t) { window.onFetch(id, true, t); }, function () { window.onFetch(id, false, ''); }); },
+    openUrl: function (u) { window.open(u); },
+    tick: function () {},
+    bars: function () {}
   };
+  var waits = {};
+  function waitFor(id) { return new Promise(function (res) { waits[id] = res; }); }
+  window.onOcr = window.onFetch = function (id, ok, text) { var r = waits[id]; delete waits[id]; if (r) r(ok ? text : null); };
+  function ocrText(stored) { var id = 'o' + Math.random().toString(36).slice(2); var p = waitFor(id); N.ocr(stored, id); return p; }
+  function getText(url) { var id = 'f' + Math.random().toString(36).slice(2); var p = waitFor(id); N.fetch(url, id); return p; }
   function browserPick(accept, multiple, cb) {
     var i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple;
     i.onchange = function () { cb(Array.prototype.slice.call(i.files)); }; i.click();
@@ -57,6 +76,8 @@
   var db = { versione: 1, allenamenti: [] };
   try { var raw = N.load(); if (raw) db = JSON.parse(raw); } catch (e) { db = { versione: 1, allenamenti: [] }; }
   if (!db.allenamenti) db.allenamenti = [];
+  if (!db.rosa) db.rosa = [];
+  if (!db.partite) db.partite = [];
 
   function persist() {
     db.aggiornato = new Date().toISOString();
@@ -84,15 +105,20 @@
   function isFuture(t) { return !!t.date && t.date > today(); }
   function done() { return db.allenamenti.filter(function (t) { return !isFuture(t); }); }
   function addDays(date, n) { var x = d(date); x.setDate(x.getDate() + n); return x.getFullYear() + '-' + ('0' + (x.getMonth() + 1)).slice(-2) + '-' + ('0' + x.getDate()).slice(-2); }
-  /** Prossimo giorno di allenamento (lun/mer/ven) da oggi in poi senza scheda già fatta. */
+  function gameOn(date) { return db.partite.filter(function (g) { return g.data === date; })[0] || null; }
+  /** Prossimo giorno di allenamento (lun/mer/ven) da oggi in poi senza scheda e senza partita. */
   function nextTrainingDate() {
     var dt = today();
-    for (var i = 0; i < 14; i++) {
+    for (var i = 0; i < 21; i++) {
       var c = addDays(dt, i);
-      if (Parser.weekdayDefaults(c) && !db.allenamenti.some(function (t) { return t.date === c; })) return c;
+      if (Parser.weekdayDefaults(c) && !gameOn(c) && !db.allenamenti.some(function (t) { return t.date === c; })) return c;
     }
     return dt;
   }
+  function nextGame() { var t = today(); return db.partite.filter(function (g) { return g.data >= t; }).sort(function (a, b) { return a.data < b.data ? -1 : 1; })[0] || null; }
+  function gameLabel(g) { return (g.casa ? 'in casa' : 'in trasferta') + ' vs ' + g.avversario; }
+  function activePlayers() { return db.rosa.filter(function (p) { return !p.uscito; }).sort(function (a, b) { return (a.numero || 999) - (b.numero || 999) || a.nome.localeCompare(b.nome, 'it'); }); }
+  function playerName(p) { return (p.numero ? '#' + p.numero + ' ' : '') + p.nome; }
   function exKey(title) { return String(title || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9àèéìòù]+/g, ' ').trim(); }
   var NON_ESERCIZI = { 'partita': 1, 'attivazione': 1, 'fine allenamento': 1, 'riscaldamento': 1, 'defaticamento': 1 };
   /** Tutti gli esercizi delle scalette, raggruppati per nome. */
@@ -176,9 +202,13 @@
   var ui = { q: '', mese: '', tab: 'lista' };
   var view = document.getElementById('view');
 
-  function go(name, params) { stack.push({ name: name, params: params || {} }); render(); window.scrollTo(0, 0); }
-  function back() { if (stack.length > 1) { stack.pop(); render(); return true; } return false; }
-  function tab(name) { ui.tab = name; stack = [{ name: name, params: {} }]; render(); window.scrollTo(0, 0); }
+  var scrolls = {};
+  function go(name, params) { scrolls[stack.length] = window.scrollY; stack.push({ name: name, params: params || {} }); render('fwd'); window.scrollTo(0, 0); N.tick(); }
+  function back() {
+    if (stack.length > 1) { stack.pop(); render('back'); window.scrollTo(0, scrolls[stack.length - 1] || 0); return true; }
+    return false;
+  }
+  function tab(name) { if (ui.tab === name && stack.length === 1) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; } ui.tab = name; stack = [{ name: name, params: {} }]; render('tab'); window.scrollTo(0, 0); }
   window.onBack = function () {
     var v = document.getElementById('viewer');
     if (!v.hidden) { v.hidden = true; v.innerHTML = ''; return true; }
@@ -191,8 +221,10 @@
     var b = e.target.closest('button'); if (b) tab(b.dataset.tab);
   });
 
-  function render() {
+  function render(dir) {
     var cur = stack[stack.length - 1];
+    view.classList.remove('anim-fwd', 'anim-back', 'anim-tab');
+    if (dir) { void view.offsetWidth; view.classList.add('anim-' + dir); }
     document.body.classList.toggle('sub', stack.length > 1);
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { b.classList.toggle('on', b.dataset.tab === ui.tab); });
     view.oninput = view.onchange = null;
@@ -224,7 +256,9 @@
       return head + '<div class="empty"><h2>Ancora nessun allenamento</h2><p>Importa i PDF e le foto dei fogli dalla cartella di Drive, oppure scrivine uno nuovo.</p>' +
         '<div class="row" style="max-width:420px;margin:20px auto 0"><button class="btn accent" data-act="import">Importa file</button><button class="btn" data-act="new">Nuovo</button></div></div>';
     }
-    var html = head, last = null;
+    var html = head, last = null; itemIdx = 0;
+    if (ui.update) html += '<button class="banner new" data-act="getupdate">Nuova versione v' + ui.update.n + ' dell\'app: tocca per scaricarla →</button>';
+    if (!q && !ui.mese) html += heroHtml();
     if (!list.length) html += '<div class="empty"><p>Nessun allenamento trovato.</p></div>';
     var fut = list.filter(isFuture).reverse(), past = list.filter(function (t) { return !isFuture(t); });
     if (fut.length) {
@@ -242,12 +276,33 @@
     if (backupOld() && !q && !ui.mese) html = html.replace('</div></div>', '</div></div><button class="banner" data-act="backupnow">Fai una copia di sicurezza dell\'archivio →</button>');
     return html + '<button class="fab" data-act="new">+ Nuovo</button>';
   };
+  var itemIdx = 0;
+  function heroHtml() {
+    var nt = nextTrainingDate(), g = nextGame(), td = today();
+    var planned = db.allenamenti.filter(function (t) { return t.date === nt; })[0];
+    var todayT = db.allenamenti.filter(function (t) { return t.date === td; })[0];
+    var st = done().filter(function (t) { return t.date && season(t.date) === season(td); });
+    var mins = st.reduce(function (a, t) { return a + (durata(t) || 0); }, 0);
+    var h = '<div class="hero"><div class="hero-top"><div><div class="k">Stagione ' + esc(season(td)) + '</div><div class="hero-n">' + st.length + ' <small>allenamenti · ' + String(Math.round(mins / 6) / 10).replace('.', ',') + 'h</small></div></div>' +
+      '<svg class="hero-ball" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="20"/><path d="M24 4v40M4 24h40M10 10c8 8 8 20 0 28M38 10c-8 8-8 20 0 28"/></svg></div>';
+    var rows = [];
+    if (Parser.weekdayDefaults(td) && !gameOn(td)) {
+      rows.push(todayT ? ['Oggi', todayT.titolo || 'Allenamento', 'open', todayT.id] : ['Oggi', 'Allenamento senza scheda: scrivila', 'newon', td]);
+    }
+    if (nt !== td) rows.push(['Prossimo', fmtLong(nt) + (planned ? '' : ' · da preparare'), 'newon', nt]);
+    if (g) rows.push(['Partita', fmtShort(g.data) + (g.ora ? ' ' + g.ora : '') + ' · ' + gameLabel(g), '', '']);
+    h += rows.map(function (r) {
+      return '<button class="hero-row"' + (r[2] ? ' data-act="' + r[2] + '" data-' + (r[2] === 'open' ? 'id' : 'd') + '="' + esc(r[3]) + '"' : ' disabled') + '><span class="k">' + r[0] + '</span><span class="hv">' + esc(r[1]) + '</span>' + (r[2] ? '<span class="chev">›</span>' : '') + '</button>';
+    }).join('');
+    return h + '</div>';
+  }
   function itemHtml(t, future) {
     var x = d(t.date);
     var nPdf = (t.allegati || []).filter(isPdf).length, nFoto = (t.allegati || []).length - nPdf;
     var meta = [t.luogo, fmtMin(durata(t)), (t.blocchi || []).length ? t.blocchi.length + ' esercizi' : '',
-      nPdf ? nPdf + ' PDF' : '', nFoto ? nFoto + (nFoto === 1 ? ' foto' : ' foto') : ''].filter(Boolean).join(' · ');
-    return '<button class="item' + (future ? ' future' : '') + '" data-act="open" data-id="' + t.id + '"><div class="day"><b>' + (t.date ? x.getDate() : '?') + '</b><span>' + (t.date ? GG[x.getDay()] : '') + '</span></div>' +
+      (t.presenti || []).length ? t.presenti.length + ' presenti' : '', nPdf ? nPdf + ' PDF' : '', nFoto ? nFoto + ' foto' : ''].filter(Boolean).join(' · ');
+    itemIdx++;
+    return '<button class="item' + (future ? ' future' : '') + '" style="--i:' + Math.min(itemIdx, 12) + '" data-act="open" data-id="' + t.id + '"><div class="day"><b>' + (t.date ? x.getDate() : '?') + '</b><span>' + (t.date ? GG[x.getDay()] : '') + '</span></div>' +
       '<div class="main"><div class="t">' + esc(t.titolo || 'Allenamento') + (t.voto ? ' <span class="mini-stars">' + '★'.repeat(t.voto) + '</span>' : '') + '</div><div class="m">' + esc(meta) + '</div>' +
       ((t.argomenti || []).length ? '<div class="tags">' + t.argomenti.map(function (g) { return '<span class="tag">' + esc(g) + '</span>'; }).join('') + '</div>' : '') +
       '</div></button>';
@@ -262,13 +317,17 @@
     var t = byId(p.id); if (!t) return '<div class="top"><div class="top-row">' + BACK + '<h1>Non trovato</h1></div></div>';
     var info = [['Data', fmtLong(t.date)], ['Orario', t.inizio ? t.inizio + (t.fine ? '–' + t.fine : '') : '—'],
       ['Luogo', t.luogo || '—'], ['Durata', fmtMin(durata(t)) || '—']];
-    if (t.atleti) info.push(['Atleti', t.atleti]);
+    if ((t.presenti || []).length) info.push(['Presenti', t.presenti.length + (db.rosa.length ? ' su ' + activePlayers().length : '')]);
+    else if (t.atleti) info.push(['Atleti', t.atleti]);
+    var gm = gameOn(t.date); if (gm) info.push(['Partita', gameLabel(gm)]);
     var h = '<div class="top"><div class="top-row">' + BACK + '<h1>' + esc(t.titolo || 'Allenamento') + '</h1>' +
       '<button class="icon-btn" data-act="share" aria-label="Condividi"><svg viewBox="0 0 24 24"><path d="M4 12v7h16v-7M12 3v12M7 8l5-5 5 5"/></svg></button></div>' +
       '<div class="sub">' + (isFuture(t) ? 'In programma · ' : '') + esc(season(t.date || today())) + ' · ' + esc(t.squadra || 'U15 Bulldogs') + '</div></div>';
     h += '<div class="card"><div class="grid">' + info.map(function (r) { return '<div><div class="k">' + r[0] + '</div><div class="v">' + esc(r[1]) + '</div></div>'; }).join('') + '</div>' +
       ((t.argomenti || []).length ? '<div class="tags" style="margin-top:12px">' + t.argomenti.map(function (g) { return '<button class="tag" data-act="tag" data-tag="' + esc(g) + '" style="border:0">' + esc(g) + '</button>'; }).join('') + '</div>' : '') + '</div>';
+    if (t.daControllare) h += '<div class="banner static">La scaletta è stata letta da una foto scritta a mano: controllala in Modifica.<button class="btn small" data-act="checked">È giusta</button></div>';
     if (!isFuture(t)) h += '<div class="card rate"><h3>Com\'è andata</h3>' + stars(t.voto, 'rate') + '</div>';
+    if (!isFuture(t)) h += presenceCard(t);
     if (t.obiettivo) h += '<div class="card"><h3>Obiettivo</h3><div class="text">' + esc(t.obiettivo) + '</div></div>';
     if ((t.blocchi || []).length) {
       h += '<div class="card"><h3>Scaletta</h3>' + t.blocchi.map(function (b) {
@@ -279,6 +338,9 @@
       }).join('') + '</div>';
     }
     if (t.note) h += '<div class="card"><h3>Note</h3><div class="text">' + esc(t.note) + '</div></div>';
+    (t.allegati || []).forEach(function (a) {
+      if (a.testo) h += '<details class="card ocr"><summary>Testo letto da «' + esc(a.name) + '»</summary><div class="text">' + esc(a.testo) + '</div></details>';
+    });
     if ((t.allegati || []).length) {
       h += '<div class="card"><h3>File</h3><div class="files">' + t.allegati.map(function (f) {
         var u = N.url(f.stored);
@@ -290,6 +352,16 @@
       '<button class="btn danger block" style="margin-top:8px;border:0;background:none" data-act="del" data-id="' + t.id + '">Elimina allenamento</button>';
     return h;
   };
+  function presenceCard(t) {
+    var ps = activePlayers();
+    var pres = t.presenti || [];
+    // chi era presente ma ora è uscito dalla rosa resta visibile in questo allenamento
+    db.rosa.forEach(function (p) { if (p.uscito && pres.indexOf(p.id) >= 0) ps.push(p); });
+    if (!ps.length) return '<div class="card"><h3>Presenze</h3><p class="hint" style="margin:0 0 10px">Aggiungi i ragazzi nella rosa per segnare chi c\'era.</p><button class="btn block" data-act="rosa">Prepara la rosa</button></div>';
+    return '<div class="card"><div class="card-h"><h3>Presenze <span class="count">' + pres.length + '/' + ps.length + '</span></h3>' +
+      '<button class="btn small" data-act="allp">' + (pres.length === ps.length ? 'Nessuno' : 'Tutti') + '</button></div><div class="chips">' +
+      ps.map(function (p) { return '<button class="chip' + (pres.indexOf(p.id) >= 0 ? ' on' : '') + '" data-act="pres" data-p="' + p.id + '">' + esc(playerName(p)) + '</button>'; }).join('') + '</div></div>';
+  }
   AFTER.dettaglio = function () {
     Array.prototype.forEach.call(view.querySelectorAll('canvas[data-pdf]'), function (c) { pdfThumb(c.dataset.pdf, c); });
   };
@@ -327,7 +399,7 @@
         '<textarea data-b="' + i + '" data-bk="descrizione" placeholder="Descrizione">' + esc(b.descrizione) + '</textarea>' +
         '<textarea data-b="' + i + '" data-bk="varianti" placeholder="Varianti (una per riga)" style="min-height:48px">' + esc((b.varianti || []).join('\n')) + '</textarea></div>';
     }).join('') + '<div class="row"><button class="btn" data-act="badd">+ Nuovo esercizio</button><button class="btn" data-act="blib">Dalla libreria</button></div>' +
-      ((t.allegati || []).some(isPdf) ? '<button class="btn block" style="margin-top:8px" data-act="reparse">Rileggi la scaletta dai PDF</button>' : '') + '</div>';
+      ((t.allegati || []).some(function (a) { return isPdf(a) || N.canOcr(); }) && (t.allegati || []).length ? '<button class="btn block" style="margin-top:8px" data-act="reparse">Rileggi la scaletta dai file</button>' : '') + '</div>';
     h += '<div class="card"><h3>File</h3>' + (t.allegati || []).map(function (a, i) {
       return '<div class="imp"><div class="main">' + esc(a.name) + '</div><button class="icon-btn" data-act="adel" data-i="' + i + '" aria-label="Togli file"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>';
     }).join('') + '<button class="btn block" data-act="aadd">+ Aggiungi PDF o foto</button></div>';
@@ -365,7 +437,7 @@
         '<button class="btn accent block" data-act="pick">Scegli i file</button></div>';
     }
     if (imp.stage === 'reading') {
-      return h + '<div class="card"><b>Leggo i file…</b><div class="progress"><i style="width:' + Math.round(imp.done / Math.max(1, imp.total) * 100) + '%"></i></div><div class="hint">' + imp.done + ' di ' + imp.total + '</div></div>';
+      return h + '<div class="card"><b>' + esc(imp.what || 'Leggo i file…') + '</b><div class="progress"><i style="width:' + Math.round(imp.done / Math.max(1, imp.total) * 100) + '%"></i></div><div class="hint">' + imp.done + ' di ' + imp.total + '</div></div>';
     }
     var g = imp.groups, sd = imp.senzaData;
     var nSel = g.filter(function (x) { return x.sel; }).length + sd.filter(function (x) { return x.sel && x.date; }).length;
@@ -373,7 +445,8 @@
       var t = x.t, badge = x.status === 'new' ? '<span class="badge">nuovo</span>' : x.status === 'merge' ? '<span class="badge merge">aggiunge file</span>' : '<span class="badge skip">già presente</span>';
       return '<div class="imp"><input type="checkbox" data-gi="' + i + '"' + (x.sel ? ' checked' : '') + (x.status === 'skip' ? ' disabled' : '') + '>' +
         '<div class="main"><div class="t"><b>' + esc(fmtShort(t.date)) + '</b> · ' + esc(t.titolo) + badge + '</div>' +
-        '<div class="m hint">' + esc([t.luogo, fmtMin(t.durata), t.blocchi.length ? t.blocchi.length + ' esercizi letti' : '', t.allegati.length + ' file'].filter(Boolean).join(' · ')) + '</div></div></div>';
+        '<div class="m hint">' + esc([t.luogo, fmtMin(t.durata), t.blocchi.length ? t.blocchi.length + (t.daControllare ? ' esercizi letti dalla foto' : ' esercizi letti') : '', t.allegati.length + ' file'].filter(Boolean).join(' · ')) + '</div>' +
+        (x.game ? '<div class="hint warn">Quel giorno c\'era la partita ' + esc(gameLabel(x.game)) + '</div>' : '') + '</div></div>';
     }).join('') + '</div>';
     if (sd.length) {
       h += '<div class="card"><h3>Senza data nel nome</h3><p class="hint" style="margin-top:-4px">Metti la data per importarli.</p>' + sd.map(function (x, i) {
@@ -405,12 +478,20 @@
     imp = { stage: 'reading', done: 0, total: list.length, groups: [], senzaData: [], pendingFiles: prevPending.slice() };
     render();
     var seen = {}; prevPending.forEach(function (f) { seen[f.name.toLowerCase()] = true; });
+    var known = knownFiles(), canOcr = N.canOcr();
+    imp.dupEarly = 0;
     var chain = Promise.resolve();
     list.forEach(function (f) {
       chain = chain.then(function () {
-        if (seen[f.name.toLowerCase()]) { N.del(f.stored); return; }
-        seen[f.name.toLowerCase()] = true;
-        if (!isPdf(f)) { imp.pendingFiles.push(f); return; }
+        var key = f.name.toLowerCase();
+        if (seen[key] || known[key]) { if (known[key]) imp.dupEarly++; N.del(f.stored); return; }
+        seen[key] = true;
+        if (!isPdf(f)) {
+          if (!canOcr) { imp.pendingFiles.push(f); return; }
+          imp.what = 'Leggo il testo delle foto…';
+          return ocrText(f.stored).then(function (tx) { if (tx) f.ocr = tx; imp.pendingFiles.push(f); });
+        }
+        imp.what = 'Leggo i PDF…';
         return pdfText(f.stored).then(function (txt) { f.pdf = Parser.parsePdfText(txt); }, function () { f.pdf = null; })
           .then(function () { imp.pendingFiles.push(f); });
       }).then(function () { imp.done++; if (stack[stack.length - 1].name === 'importa') render(); });
@@ -420,13 +501,13 @@
   function buildReview() {
     var known = knownFiles();
     var fresh = imp.pendingFiles.filter(function (f) { return !known[f.name.toLowerCase()]; });
-    var dup = imp.pendingFiles.length - fresh.length;
+    var dup = imp.pendingFiles.length - fresh.length + (imp.dupEarly || 0);
     imp.pendingFiles.forEach(function (f) { if (known[f.name.toLowerCase()]) N.del(f.stored); });
     imp.pendingFiles = fresh;
     var res = Parser.groupImports(fresh);
     imp.groups = res.trainings.map(function (t) {
       var ex = db.allenamenti.filter(function (a) { return a.date === t.date; })[0];
-      return { t: t, existing: ex ? ex.id : null, status: ex ? 'merge' : 'new', sel: true };
+      return { t: t, existing: ex ? ex.id : null, status: ex ? 'merge' : 'new', sel: true, game: gameOn(t.date) };
     });
     imp.senzaData = res.senzaData.map(function (x) { return { file: x.file, date: '', sel: false }; });
     imp.dup = dup;
@@ -441,7 +522,7 @@
       if (x.existing) {
         var e = byId(x.existing);
         e.allegati = (e.allegati || []).concat(x.t.allegati);
-        if (!(e.blocchi || []).length && x.t.blocchi.length) e.blocchi = x.t.blocchi;
+        if (!(e.blocchi || []).length && x.t.blocchi.length) { e.blocchi = x.t.blocchi; if (x.t.daControllare) e.daControllare = true; }
         x.t.argomenti.forEach(function (g) { if ((e.argomenti || []).indexOf(g) < 0) (e.argomenti = e.argomenti || []).push(g); });
         e.modificato = new Date().toISOString(); m++;
       } else {
@@ -510,7 +591,7 @@
     var ign = {}; (db.ignorati || []).forEach(function (x) { ign[x] = true; });
     var out = [], c = first, end = addDays(today(), -1);
     while (c <= end) {
-      if (Parser.weekdayDefaults(c) && !have[c] && !ign[c]) out.push(c);
+      if (Parser.weekdayDefaults(c) && !have[c] && !ign[c] && !gameOn(c)) out.push(c);
       c = addDays(c, 1);
     }
     return out.reverse();
@@ -555,6 +636,22 @@
       var avg = rated.reduce(function (a, t) { return a + t.voto; }, 0) / rated.length;
       h += '<div class="card"><h3>Com\'è andata</h3><div class="row" style="align-items:center">' + stars(Math.round(avg)) + '<span class="hint" style="margin:0 0 0 8px">media ' + String(avg.toFixed(1)).replace('.', ',') + ' su ' + rated.length + ' allenamenti votati</span></div></div>';
     }
+    var withP = st.filter(function (t) { return (t.presenti || []).length; });
+    if (withP.length && db.rosa.length) {
+      var rows = db.rosa.map(function (p) {
+        var since = p.dal || '0000';
+        var tot = withP.filter(function (t) { return t.date >= since; });
+        var n = tot.filter(function (t) { return t.presenti.indexOf(p.id) >= 0; }).length;
+        return { p: p, n: n, tot: tot.length, pct: tot.length ? n / tot.length : 0 };
+      }).filter(function (r) { return r.tot && !r.p.uscito; }).sort(function (a, b) { return b.pct - a.pct || a.p.nome.localeCompare(b.p.nome, 'it'); });
+      var avgP = withP.reduce(function (a, t) { return a + t.presenti.length; }, 0) / withP.length;
+      h += '<div class="card"><h3>Presenze</h3><p class="hint" style="margin-top:-4px">Media ' + String(avgP.toFixed(1)).replace('.', ',') + ' ragazzi per allenamento, su ' + withP.length + ' allenamenti segnati.</p>' +
+        rows.map(function (r) {
+          return '<div class="rank"><div class="n">' + esc(playerName(r.p)) + '<div class="d">' + r.n + ' su ' + r.tot + (r.tot - r.n ? ' · ' + (r.tot - r.n) + (r.tot - r.n === 1 ? ' assenza' : ' assenze') : '') + '</div></div><div class="meter"><i style="width:' + Math.round(r.pct * 100) + '%"></i></div><div class="c" style="width:44px">' + Math.round(r.pct * 100) + '%</div></div>';
+        }).join('') + '</div>';
+    }
+    var gamesSeason = db.partite.filter(function (g) { return season(g.data) === cur && g.data <= today(); });
+    if (gamesSeason.length) h += '<div class="card"><h3>Partite giocate</h3><p class="hint" style="margin:0">' + gamesSeason.length + ' partite in stagione · ' + (st.length / gamesSeason.length).toFixed(1).replace('.', ',') + ' allenamenti per partita</p></div>';
     var miss = missingDays();
     if (miss.length) {
       h += '<div class="card"><h3>Giorni senza scheda (' + miss.length + ')</h3><p class="hint" style="margin-top:-4px">Lunedì, mercoledì e venerdì della stagione senza allenamento in archivio. Se c\'era una partita o la palestra era chiusa, tocca «Non c\'era».</p>' +
@@ -567,17 +664,43 @@
 
   VIEWS.altro = function () {
     var n = db.allenamenti.length;
-    return '<div class="top"><h1>Importa ed esporta</h1><div class="sub">Versione ' + esc(N.version()) + '</div></div>' +
+    var ng = db.partite.length;
+    return '<div class="top"><h1>Dati</h1><div class="sub">Versione ' + esc(N.version()) + '</div></div>' +
+      (ui.update ? '<button class="banner new" data-act="getupdate">Nuova versione v' + ui.update.n + ': tocca per scaricarla →</button>' : '') +
+      '<div class="card menu"><h3>Rosa</h3><p>' + (activePlayers().length ? activePlayers().length + ' ragazzi. Servono per segnare le presenze.' : 'Aggiungi i ragazzi per segnare le presenze a ogni allenamento.') + '</p><button class="btn block" data-act="rosa">' + (db.rosa.length ? 'Modifica la rosa' : 'Prepara la rosa') + '</button></div>' +
+      '<div class="card menu"><h3>Partite</h3><p>' + (ng ? ng + ' partite Under 15 prese da Calendari Basket' + (db.partiteAgg ? ', aggiornate ' + esc(fmtShort(db.partiteAgg.slice(0, 10))) : '') + '. Nei giorni di partita l\'allenamento non conta come mancante.' : 'Prendo le partite Under 15 da Calendari Basket (serve internet).') + '</p><button class="btn block" data-act="syncgames">Aggiorna partite</button></div>' +
       '<div class="card menu"><h3>Importa</h3><p>PDF e foto dalla cartella di Drive. Puoi rifarlo quando vuoi: i file già presenti vengono saltati.</p><button class="btn accent block" data-act="import">Importa file</button></div>' +
-      '<div class="card menu"><h3>Per Basket Archive</h3><p>Un file con tutti gli allenamenti, la scaletta e i nomi dei file originali di Drive.</p>' +
-      '<button class="btn block" data-act="expjson"' + (n ? '' : ' disabled') + '>Esporta per Basket Archive (.json)</button>' +
+      '<div class="card menu"><h3>Esporta</h3><p>Tutti gli allenamenti con la scaletta: il file .json servirà anche per Basket Archive, la tabella si apre con Excel o Fogli Google.</p>' +
+      '<button class="btn block" data-act="expjson"' + (n ? '' : ' disabled') + '>Esporta tutto (.json)</button>' +
       '<button class="btn block" data-act="expcsv"' + (n ? '' : ' disabled') + '>Esporta tabella (.csv)</button></div>' +
       '<div class="card menu"><h3>Copia di sicurezza</h3>' + (n ? '<p class="' + (backupOld() ? 'warn' : 'hint') + '">' + (db.ultimoBackup ? 'Ultima copia: ' + esc(fmtLong(db.ultimoBackup.slice(0, 10))) : 'Non hai ancora fatto una copia.') + '</p>' : '') + '<p>Salva l\'archivio (per esempio su Drive) e ripristinalo se cambi telefono. Le foto e i PDF restano su Drive: dopo il ripristino reimportali e verranno ricollegati.</p>' +
-      '<button class="btn block" data-act="backup"' + (n ? '' : ' disabled') + '>Salva copia</button><button class="btn block" data-act="restore">Ripristina copia</button></div>';
+      '<button class="btn block" data-act="backup"' + (n ? '' : ' disabled') + '>Salva copia</button><button class="btn block" data-act="restore">Ripristina copia</button></div>' +
+      '<button class="btn block ghost" data-act="checkupd">Controlla aggiornamenti dell\'app</button>';
+  };
+
+  VIEWS.rosa = function () {
+    var ps = db.rosa.slice().sort(function (a, b) { return (a.uscito ? 1 : 0) - (b.uscito ? 1 : 0) || (a.numero || 999) - (b.numero || 999) || a.nome.localeCompare(b.nome, 'it'); });
+    return '<div class="top"><div class="top-row">' + BACK + '<h1>Rosa</h1></div><div class="sub">Restano solo su questo telefono</div></div>' +
+      '<div class="card"><div class="addp"><input id="pnum" type="number" inputmode="numeric" placeholder="N°" aria-label="Numero di maglia"><input id="pname" type="text" placeholder="Nome e cognome" aria-label="Nome" autocomplete="off"><button class="btn accent" data-act="padd">Aggiungi</button></div>' +
+      '<p class="hint">Puoi scriverne tanti di fila: premi Invio dopo ogni nome.</p></div>' +
+      (ps.length ? '<div class="card">' + ps.map(function (p) {
+        return '<div class="prow' + (p.uscito ? ' out' : '') + '"><input type="number" inputmode="numeric" data-pn="' + p.id + '" value="' + esc(p.numero || '') + '" aria-label="Numero"><input type="text" data-pt="' + p.id + '" value="' + esc(p.nome) + '" aria-label="Nome">' +
+          '<button class="btn small" data-act="pout" data-p="' + p.id + '">' + (p.uscito ? 'Rientra' : 'Esce') + '</button></div>';
+      }).join('') + '<p class="hint">«Esce» lo toglie dalle presenze future senza cancellare quelle passate.</p></div>' : '');
+  };
+  AFTER.rosa = function () {
+    var name = document.getElementById('pname');
+    name.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); ACT.padd(); } });
+    view.onchange = function (e) {
+      var el = e.target, id = el.dataset.pn || el.dataset.pt; if (!id) return;
+      var p = db.rosa.filter(function (x) { return x.id === id; })[0]; if (!p) return;
+      if (el.dataset.pn) p.numero = el.value ? +el.value : null; else if (el.value.trim()) p.nome = el.value.trim();
+      persist();
+    };
   };
 
   function backupOld() {
-    if (db.allenamenti.length < 3) return false;
+    if (db.allenamenti.length < 10) return false;
     if (!db.ultimoBackup) return true;
     return (d(today()) - d(db.ultimoBackup.slice(0, 10))) / 864e5 > 30;
   }
@@ -660,6 +783,7 @@
   function exportObj(withInternal) {
     return {
       formato: 'archivio-allenamenti', versione: 1, esportato: new Date().toISOString(), squadra: 'U15 Bulldogs',
+      rosa: withInternal ? db.rosa : undefined, ignorati: withInternal ? (db.ignorati || []) : undefined,
       allenamenti: sorted().reverse().map(function (t) {
         var o = {
           id: t.id, data: t.date, stagione: t.date ? season(t.date) : '', titolo: t.titolo, squadra: t.squadra, luogo: t.luogo,
@@ -670,7 +794,8 @@
           }),
           file: (t.allegati || []).map(function (a) { return a.name; })
         };
-        if (withInternal) { o.allegati = t.allegati || []; o.fonte = t.fonte; o.creato = t.creato; o.modificato = t.modificato; }
+        o.presenti = (t.presenti || []).length || null;
+        if (withInternal) { o.allegati = t.allegati || []; o.fonte = t.fonte; o.creato = t.creato; o.modificato = t.modificato; o.voto = t.voto || null; o.elencoPresenti = t.presenti || []; o.daControllare = !!t.daControllare; }
         return o;
       })
     };
@@ -699,10 +824,13 @@
         var t = { id: x.id || uid(), date: x.data, titolo: x.titolo, squadra: x.squadra || 'U15 Bulldogs', luogo: x.luogo, inizio: x.inizio, fine: x.fine, durata: x.durata,
           atleti: x.atleti, obiettivo: x.obiettivo, note: x.note, argomenti: x.argomenti || [],
           blocchi: (x.scaletta || []).map(function (b) { return { fase: b.fase, minuti: b.minuti, inizio: b.inizio, fine: b.fine, titolo: b.titolo, descrizione: b.descrizione, varianti: b.varianti || [] }; }),
-          allegati: (x.allegati || []).filter(function (a) { return N.url(a.stored); }), fonte: x.fonte || 'copia', creato: x.creato, modificato: x.modificato };
+          allegati: (x.allegati || []).filter(function (a) { return N.url(a.stored); }), fonte: x.fonte || 'copia', creato: x.creato, modificato: x.modificato,
+          voto: x.voto || null, presenti: x.elencoPresenti || [], daControllare: x.daControllare || undefined };
         var i = db.allenamenti.findIndex(function (a) { return a.id === t.id; });
         if (i >= 0) db.allenamenti[i] = t; else db.allenamenti.push(t);
       });
+      (o.rosa || []).forEach(function (p) { if (!db.rosa.some(function (q) { return q.id === p.id; })) db.rosa.push(p); });
+      (o.ignorati || []).forEach(function (x) { db.ignorati = db.ignorati || []; if (db.ignorati.indexOf(x) < 0) db.ignorati.push(x); });
       persist(); toast('Copia ripristinata'); tab('lista');
     });
   };
@@ -732,13 +860,14 @@
     exopen: function (el) { if (el.dataset.k) go('esercizio', { k: el.dataset.k }); },
     rate: function (el) {
       var t = byId(stack[stack.length - 1].params.id); var v = +el.dataset.v;
-      t.voto = t.voto === v ? null : v; t.modificato = new Date().toISOString(); persist(); render();
+      t.voto = t.voto === v ? null : v; t.modificato = new Date().toISOString(); persist(); N.tick();
+      Array.prototype.forEach.call(view.querySelectorAll('.rate .star'), function (s, i) { s.classList.toggle('on', i < (t.voto || 0)); s.classList.toggle('pop', i === v - 1 && !!t.voto); });
     },
-    drate: function (el) { var v = +el.dataset.v; draft.voto = draft.voto === v ? null : v; render(); },
+    drate: function (el) { var v = +el.dataset.v; draft.voto = draft.voto === v ? null : v; render(); N.tick(); },
     dup: function (el) {
       var src = byId(el.dataset.id), dt = nextTrainingDate(), def = Parser.weekdayDefaults(dt) || {};
       draft = clone(src);
-      draft.id = null; draft._for = 'new'; draft.date = dt; draft.allegati = []; draft.voto = null; draft.note = ''; draft.atleti = ''; draft.fonte = 'app';
+      draft.id = null; draft._for = 'new'; draft.date = dt; draft.allegati = []; draft.voto = null; draft.note = ''; draft.atleti = ''; draft.presenti = []; delete draft.daControllare; draft.fonte = 'app';
       draft.luogo = def.luogo || draft.luogo; draft.inizio = def.inizio || draft.inizio; draft.fine = def.fine || draft.fine;
       draft.durata = Parser.minutesBetween(draft.inizio, draft.fine) || draft.durata;
       delete draft.creato; delete draft.modificato;
@@ -751,12 +880,51 @@
     },
     ign: function (el) { db.ignorati = (db.ignorati || []).concat([el.dataset.d]); persist(); render(); toast('Nascosto'); },
     blib: function () { libSheet(); },
+    rosa: function () { go('rosa', {}); },
+    padd: function () {
+      var nm = document.getElementById('pname'), nu = document.getElementById('pnum');
+      var name = (nm.value || '').trim(); if (!name) { nm.focus(); return; }
+      db.rosa.push({ id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), nome: name, numero: nu.value ? +nu.value : null, dal: today() });
+      persist(); render(); N.tick();
+      var n2 = document.getElementById('pname'); n2.focus();
+    },
+    pout: function (el) { var p = db.rosa.filter(function (x) { return x.id === el.dataset.p; })[0]; p.uscito = !p.uscito; persist(); render(); },
+    pres: function (el) {
+      var t = byId(stack[stack.length - 1].params.id), id = el.dataset.p;
+      t.presenti = t.presenti || [];
+      var i = t.presenti.indexOf(id);
+      if (i >= 0) t.presenti.splice(i, 1); else t.presenti.push(id);
+      t.atleti = t.presenti.length ? String(t.presenti.length) : t.atleti;
+      persist(); N.tick(); render();
+    },
+    allp: function () {
+      var t = byId(stack[stack.length - 1].params.id), ps = activePlayers();
+      t.presenti = (t.presenti || []).length === ps.length ? [] : ps.map(function (p) { return p.id; });
+      t.atleti = t.presenti.length ? String(t.presenti.length) : '';
+      persist(); render(); N.tick();
+    },
+    checked: function () { var t = byId(stack[stack.length - 1].params.id); delete t.daControllare; persist(); render(); toast('Segnata come controllata'); },
+    syncgames: function () { syncGames(true); },
+    checkupd: function () { checkUpdate(true); },
+    getupdate: function () { if (ui.update) N.openUrl(ui.update.url); },
     reparse: function () {
-      var pdfs = draft.allegati.filter(isPdf);
-      confirmSheet('Rileggere la scaletta?', 'La scaletta attuale viene sostituita con quella letta dai PDF.', 'Rileggi', function () {
-        var chain = Promise.resolve(), blocks = [];
-        pdfs.forEach(function (f) { chain = chain.then(function () { return pdfText(f.stored).then(function (tx) { blocks = blocks.concat(Parser.parsePdfText(tx).blocchi); }, function () {}); }); });
-        chain.then(function () { if (!blocks.length) { toast('Nei PDF non ho trovato una scaletta'); return; } draft.blocchi = blocks; render(); toast(blocks.length + ' esercizi letti'); });
+      var files = draft.allegati.slice(), canOcr = N.canOcr();
+      confirmSheet('Rileggere la scaletta?', 'La scaletta attuale viene sostituita con quella letta dai PDF' + (canOcr ? ' o, se non ci sono, dalle foto' : '') + '.', 'Rileggi', function () {
+        toast('Leggo i file…');
+        var chain = Promise.resolve(), blocks = [], hand = [];
+        files.forEach(function (f) {
+          chain = chain.then(function () {
+            if (isPdf(f)) return pdfText(f.stored).then(function (tx) { blocks = blocks.concat(Parser.parsePdfText(tx).blocchi); }, function () {});
+            if (!canOcr) return;
+            return ocrText(f.stored).then(function (tx) { if (tx) { f.testo = tx; hand = hand.concat(Parser.parseHandText(tx).blocchi); } });
+          });
+        });
+        chain.then(function () {
+          var fromHand = !blocks.length && hand.length;
+          if (fromHand) blocks = hand;
+          if (!blocks.length) { toast('Non ho trovato una scaletta nei file'); return; }
+          draft.blocchi = blocks; draft.allegati = files; draft.daControllare = !!fromHand; render(); toast(blocks.length + ' esercizi letti' + (fromHand ? ' dalle foto: controllali' : ''));
+        });
       });
     },
     share: function () {
@@ -805,6 +973,45 @@
     var fn = ACT[el.dataset.act]; if (fn) fn(el);
   });
 
+  /* ---------- partite da Calendari Basket ---------- */
+  var GAMES_URL = 'https://raw.githubusercontent.com/tankizzu/Basket-Calendar/main/app/src/main/assets/www/data.js';
+  function syncGames(manual) {
+    if (!manual && db.partiteAgg && Date.now() - Date.parse(db.partiteAgg) < 6 * 3600e3) return;
+    if (manual) toast('Aggiorno le partite…');
+    getText(GAMES_URL + '?t=' + Date.now()).then(function (text) {
+      if (!text) { if (manual) toast('Senza internet non posso aggiornarle'); return; }
+      var json; try { json = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); } catch (e) { if (manual) toast('Dati partite non leggibili'); return; }
+      db.partite = (json.partite || []).filter(function (g) { return g.team === 'bd-u15' && g.stato !== 'annullata' && g.data; }).map(function (g) {
+        var home = g.casa !== false;
+        return { data: g.data, ora: g.ora || '', casa: home, avversario: home ? g.squadraOspite : g.squadraCasa, sede: g.sede || '' };
+      });
+      db.partiteAgg = new Date().toISOString(); persist();
+      if (manual) toast(db.partite.length + ' partite aggiornate');
+      var cur = stack[stack.length - 1].name;
+      if (cur === 'lista' || cur === 'stat' || cur === 'altro') render();
+    });
+  }
+  /* ---------- nuova versione dell'app ---------- */
+  function checkUpdate(manual) {
+    var code = N.code();
+    if (!code) { if (manual) toast('Controllo possibile solo nell\'app installata'); return; }
+    getText('https://api.github.com/repos/tankizzu/-Archivio-allenamenti/releases/latest').then(function (text) {
+      if (!text) { if (manual) toast('Senza internet non posso controllare'); return; }
+      try {
+        var r = JSON.parse(text), n = parseInt(String(r.tag_name).replace(/\D/g, ''), 10);
+        var asset = (r.assets || []).filter(function (x) { return /\.apk$/.test(x.name); })[0];
+        if (n > code && asset) { ui.update = { n: n, url: asset.browser_download_url }; render(); }
+        else if (manual) toast('Hai già l\'ultima versione');
+      } catch (e) { if (manual) toast('Controllo non riuscito'); }
+    });
+  }
+  /* ---------- tema chiaro / scuro ---------- */
+  var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function applyBars() { var dark = !!(mq && mq.matches); N.bars(dark ? '#0F1420' : '#F6F5F2', dark); }
+  if (mq && mq.addEventListener) mq.addEventListener('change', applyBars);
+  applyBars();
+
   stack = [{ name: 'lista', params: {} }];
   render();
+  setTimeout(function () { syncGames(false); checkUpdate(false); }, 800);
 })();

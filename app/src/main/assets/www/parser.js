@@ -159,6 +159,43 @@
     return out;
   }
 
+  function sentence(s) {
+    s = String(s || '').trim();
+    var up = (s.match(/[A-ZÀÈÉÌÒÙ]/g) || []).length, lo = (s.match(/[a-zàèéìòù]/g) || []).length;
+    if (up > 0 && up >= lo * 3) s = s.toLowerCase();
+    s = s.replace(/\b(\d)\s*vs\s*(\d)\b/gi, '$1vs$2');
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+
+  /** Testo letto da una foto di un foglio scritto a mano -> scaletta approssimativa. */
+  function parseHandText(text) {
+    var out = { durata: null, atleti: '', obiettivo: '', blocchi: [] };
+    if (!text) return out;
+    var lines = String(text).replace(/\r/g, '').split('\n').map(function (l) { return l.replace(/\s+/g, ' ').trim(); }).filter(Boolean);
+    var cur = null;
+    lines.forEach(function (l) {
+      var m;
+      if (!cur && (m = l.match(/^(\d{2,3})\s*MIN(UTI)?\b/i))) { out.durata = +m[1]; return; }
+      if ((m = l.match(/^(\d{1,2}\s*-\s*\d{1,2}|\d{1,2})\s*ATLETI/i))) { out.atleti = m[1].replace(/\s/g, ''); return; }
+      if ((m = l.match(/^OBIETTIVO\s*:?\s*(.*)$/i))) { out.obiettivo = sentence(m[1]); return; }
+      if (/^(MIN\s+DESCRIZIONE|DESCRIZIONE|U\d{2}|\d{4}\s\d{2}\s\d{2}|R|\d{1,2}|[+\-•])$/i.test(l)) return;
+      if ((m = l.match(/^(\d{1,2})\s*['’′`´]\s*(.*)$/))) {
+        var rest = m[2].trim(), v = rest.match(/^VAR(?:IANTE)?\s*\d*\s*[-–>:]*\s*(.*)$/i);
+        if (v && cur) { cur.varianti.push(sentence(v[1])); cur.minuti = (cur.minuti || 0) + +m[1]; return; }
+        cur = { n: null, minuti: +m[1], inizio: '', fine: '', fase: '', titolo: sentence(rest.replace(/^[•\-]\s*/, '')), descrizione: '', varianti: [] };
+        if (/^attivazione\b/i.test(cur.titolo)) cur.fase = 'Attivazione';
+        out.blocchi.push(cur);
+        return;
+      }
+      if (!cur) return;
+      var vv = l.match(/^VAR(?:IANTE)?\s*\d*\s*[-–>:]*\s*(.*)$/i);
+      if (vv) { if (vv[1]) cur.varianti.push(sentence(vv[1])); return; }
+      if (!cur.titolo) { cur.titolo = sentence(l); return; }
+      cur.descrizione += (cur.descrizione ? '\n' : '') + sentence(l.replace(/^[•\-]\s*/, ''));
+    });
+    return out;
+  }
+
   /** Argomenti dal titolo: "Ball Handling + Situazione di gioco 1vs1" -> ["Ball handling", "Situazione di gioco 1vs1"] */
   function tagsFromTitle(title) {
     return String(title || '').split(/\s*[+&\/]\s*/)
@@ -212,6 +249,7 @@
         fine: (pdf && pdf.fine) || def.fine || '',
         durata: (pdf && pdf.durata) || minutesBetween(def.inizio, def.fine) || null,
         obiettivo: '',
+        atleti: '',
         note: '',
         blocchi: [],
         argomenti: [],
@@ -223,6 +261,17 @@
       items.forEach(function (i) {
         if (i.file.pdf) t.blocchi = t.blocchi.concat(i.file.pdf.blocchi);
       });
+      if (!t.blocchi.length) {
+        items.forEach(function (i) {
+          if (!i.file.ocr) return;
+          var h = parseHandText(i.file.ocr);
+          if (h.blocchi.length >= 2) { t.blocchi = t.blocchi.concat(h.blocchi); t.daControllare = true; }
+          if (h.durata && !pdf && !i.fn.isActivation) t.durata = h.durata;
+          if (h.atleti && !t.atleti) t.atleti = h.atleti;
+          if (h.obiettivo && !t.obiettivo) t.obiettivo = h.obiettivo;
+        });
+      }
+      t.allegati.forEach(function (a, k) { if (items[k].file.ocr) a.testo = items[k].file.ocr; });
       titles.forEach(function (x) { tagsFromTitle(x).forEach(function (g) { if (t.argomenti.indexOf(g) < 0) t.argomenti.push(g); }); });
       return t;
     });
@@ -231,7 +280,7 @@
 
   var api = {
     parseFileName: parseFileName, parsePdfText: parsePdfText, groupImports: groupImports,
-    tagsFromTitle: tagsFromTitle, weekdayDefaults: weekdayDefaults, minutesBetween: minutesBetween, SETTIMANA: SETTIMANA
+    tagsFromTitle: tagsFromTitle, parseHandText: parseHandText, weekdayDefaults: weekdayDefaults, minutesBetween: minutesBetween, SETTIMANA: SETTIMANA
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Parser = api;

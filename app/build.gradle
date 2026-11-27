@@ -14,6 +14,8 @@ android {
         targetSdk 34
         versionCode runNumber
         versionName "1.0." + runNumber
+        // solo telefoni a 64 bit: l'app pesa molto meno (il modello per leggere le foto è per processore)
+        ndk { abiFilters 'arm64-v8a' }
     }
 
     signingConfigs {
