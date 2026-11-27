@@ -196,6 +196,59 @@
     return out;
   }
 
+  var STOP = { di: 1, del: 1, della: 1, dello: 1, dei: 1, degli: 1, delle: 1, in: 1, con: 1, su: 1, sul: 1, sulla: 1, a: 1, al: 1, alla: 1, e: 1, ed: 1,
+    il: 1, lo: 1, la: 1, le: 1, i: 1, gli: 1, un: 1, una: 1, per: 1, da: 1, dal: 1, dalla: 1, tra: 1, fra: 1, the: 1 };
+  var SINONIMI = { 'uno contro uno': '1vs1', 'due contro due': '2vs2', 'tre contro tre': '3vs3', 'quattro contro quattro': '4vs4', 'cinque contro cinque': '5vs5',
+    'dai e vai': 'daievai', 'dai vai': 'daievai', 'give and go': 'daievai', 'ball handling': 'palleggio', 'tiro libero': 'tirolibero', 'terzo tempo': 'terzotempo', '3 tempo': 'terzotempo', '3° tempo': 'terzotempo',
+    'taglia fuori': 'tagliafuori', 'pick and roll': 'pickroll', 'pick & roll': 'pickroll', 'blocco e giro': 'pickroll' };
+
+  function stripAccents(s) { return s.normalize ? s.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : s; }
+  function stem(w) {
+    if (/^\d/.test(w)) return w;
+    if (w.length > 4) w = w.replace(/[aeiou]+$/, '').replace(/([cg])h$/, '$1');
+    return w;
+  }
+  /** Chiave di un esercizio: nomi scritti in modo diverso danno la stessa chiave. */
+  function exerciseKey(title) {
+    var s = stripAccents(String(title || '').toLowerCase());
+    s = s.replace(/\(.*?\)/g, ' ').replace(/[’'`]/g, ' ');
+    s = s.replace(/(\d)\s*(?:vs|v|c|contro|x|-)\s*(\d)/g, '$1vs$2');
+    Object.keys(SINONIMI).forEach(function (k) { s = s.split(k).join(' ' + SINONIMI[k] + ' '); });
+    var words = s.replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(function (w) { return w && !STOP[w]; }).map(stem);
+    var seen = {}; words = words.filter(function (w) { if (seen[w]) return false; seen[w] = 1; return true; });
+    return words.sort().join(' ');
+  }
+  function lev(a, b) {
+    var m = a.length, n = b.length, prev = [], cur, i, j;
+    for (j = 0; j <= n; j++) prev[j] = j;
+    for (i = 1; i <= m; i++) {
+      cur = [i];
+      for (j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[n];
+  }
+  /** Quanto si somigliano due chiavi (0-1). */
+  function similarity(k1, k2) {
+    if (!k1 || !k2) return 0;
+    if (k1 === k2) return 1;
+    var a = k1.split(' '), b = k2.split(' ');
+    // parole uguali o quasi uguali (errori di battitura)
+    var used = {}, match = 0;
+    a.forEach(function (w) {
+      for (var i = 0; i < b.length; i++) {
+        if (used[i]) continue;
+        var x = b[i];
+        if (w === x || (w.length > 4 && x.length > 4 && lev(w, x) <= 1) || (w.length > 5 && x.indexOf(w) === 0) || (x.length > 5 && w.indexOf(x) === 0)) { used[i] = 1; match++; break; }
+      }
+    });
+    var jac = match / (a.length + b.length - match);
+    var whole = 1 - lev(k1, k2) / Math.max(k1.length, k2.length);
+    // uno contenuto nell'altro: "passaggio" e "passaggio schiacciato"
+    var contained = match === Math.min(a.length, b.length) ? 0.75 : 0;
+    return Math.max(jac, whole, contained);
+  }
+
   /** Argomenti dal titolo: "Ball Handling + Situazione di gioco 1vs1" -> ["Ball handling", "Situazione di gioco 1vs1"] */
   function tagsFromTitle(title) {
     return String(title || '').split(/\s*[+&\/]\s*/)
@@ -280,7 +333,7 @@
 
   var api = {
     parseFileName: parseFileName, parsePdfText: parsePdfText, groupImports: groupImports,
-    tagsFromTitle: tagsFromTitle, parseHandText: parseHandText, weekdayDefaults: weekdayDefaults, minutesBetween: minutesBetween, SETTIMANA: SETTIMANA
+    tagsFromTitle: tagsFromTitle, parseHandText: parseHandText, exerciseKey: exerciseKey, similarity: similarity, weekdayDefaults: weekdayDefaults, minutesBetween: minutesBetween, SETTIMANA: SETTIMANA
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Parser = api;

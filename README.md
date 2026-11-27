@@ -18,6 +18,7 @@ Ogni modifica caricata sul ramo `main` crea da sola un nuovo APK (GitHub Actions
   - Per le foto mette orario e palestra del giorno della settimana (lun Piazzi, mer/ven Nervi).
 - **Cronologia** per mese, con ricerca per esercizio o argomento; gli allenamenti con data futura stanno in cima («In programma»).
 - **Esercizi**: libreria costruita dalle scalette, con quante volte e quando li hai fatti; in Modifica si aggiungono con «Dalla libreria».
+  Nomi scritti in modo diverso («Passaggi schiacciati» / «Passaggio schiacciato», «1c1» / «1 vs 1») vengono riconosciuti come lo stesso esercizio; per quelli solo simili l'app propone «Unisci» o «Sono diversi». Si può anche unire, separare e rinominare a mano (le scalette originali non vengono toccate).
 - **Duplica** un allenamento sul prossimo lun/mer/ven, **voto** da 1 a 5 stelle, **rileggi scaletta** dai PDF.
 - **Visore** interno per foto e PDF (doppio tocco per ingrandire).
 - **Rosa e presenze**: tocchi i nomi dei ragazzi presenti; nelle statistiche la percentuale di presenza di ognuno. I nomi restano solo sul telefono.

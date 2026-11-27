@@ -288,3 +288,15 @@ main.anim-tab .item, main.anim-tab .card, main.anim-tab .hero { animation: up .3
   .star { color: #3A4459; }
   input[type=date], input[type=time] { color-scheme: dark; }
 }
+
+/* v5: esercizi uniti */
+.dups { border-color: #F3CFB0; }
+.dup { padding: 10px 0; border-top: 1px solid var(--line); }
+.dup:first-of-type { border-top: 0; padding-top: 0; }
+.dup-n { font-size: 14px; line-height: 1.6; margin-bottom: 8px; }
+.dup .row { justify-content: flex-end; }
+.dup .row .btn { flex: none; }
+.chip.static { display: inline-flex; align-items: center; gap: 6px; }
+.chip.static small { color: var(--ink-3); }
+.chip .x { border: 0; background: var(--line); color: var(--ink-2); width: 20px; height: 20px; border-radius: 50%; line-height: 1; padding: 0; }
+@media (prefers-color-scheme: dark) { .dups { border-color: #5A3720; } }

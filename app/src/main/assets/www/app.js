@@ -119,22 +119,61 @@
   function gameLabel(g) { return (g.casa ? 'in casa' : 'in trasferta') + ' vs ' + g.avversario; }
   function activePlayers() { return db.rosa.filter(function (p) { return !p.uscito; }).sort(function (a, b) { return (a.numero || 999) - (b.numero || 999) || a.nome.localeCompare(b.nome, 'it'); }); }
   function playerName(p) { return (p.numero ? '#' + p.numero + ' ' : '') + p.nome; }
-  function exKey(title) { return String(title || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9àèéìòù]+/g, ' ').trim(); }
+  /** Chiave dell'esercizio, tenendo conto degli esercizi che hai unito a mano. */
+  function exKey(title) {
+    var k = Parser.exerciseKey(title), al = db.esAlias || {}, n = 0;
+    while (al[k] && n++ < 10) k = al[k];
+    return k;
+  }
+  function isExercise(title) {
+    var raw = String(title || '').toLowerCase().replace(/\(.*?\)/g, '').trim();
+    return !!raw && !NON_ESERCIZI[raw];
+  }
   var NON_ESERCIZI = { 'partita': 1, 'attivazione': 1, 'fine allenamento': 1, 'riscaldamento': 1, 'defaticamento': 1 };
   /** Tutti gli esercizi delle scalette, raggruppati per nome. */
   function exercises() {
     var map = {};
     done().concat(db.allenamenti.filter(isFuture)).forEach(function (t) {
       (t.blocchi || []).forEach(function (b) {
-        var k = exKey(b.titolo); if (!k || NON_ESERCIZI[k]) return;
-        if (!map[k]) map[k] = { key: k, name: b.titolo, uses: [], last: '' };
+        if (!isExercise(b.titolo)) return;
+        var k = exKey(b.titolo); if (!k) return;
+        if (!map[k]) map[k] = { key: k, name: b.titolo, uses: [], last: '', nomi: {} };
         var e = map[k];
+        var nm = (b.titolo || '').trim();
+        e.nomi[nm] = (e.nomi[nm] || 0) + 1;
         e.uses.push({ id: t.id, date: t.date, b: b });
         if (!isFuture(t) && t.date > e.last) e.last = t.date;
         if (b.descrizione && (!e.desc || b.descrizione.length > e.desc.length)) e.desc = b.descrizione;
       });
     });
-    return Object.keys(map).map(function (k) { return map[k]; });
+    var nomi = db.esNomi || {};
+    return Object.keys(map).map(function (k) {
+      var e = map[k];
+      // nome mostrato: quello scelto da te, altrimenti il più usato
+      e.name = nomi[k] || Object.keys(e.nomi).sort(function (a, b) { return e.nomi[b] - e.nomi[a] || a.length - b.length; })[0];
+      return e;
+    });
+  }
+  /** Coppie di esercizi con nomi simili, da unire o tenere separati. */
+  function duplicates(all) {
+    var no = {}; (db.esDistinti || []).forEach(function (x) { no[x] = 1; });
+    var out = [];
+    for (var i = 0; i < all.length; i++) for (var j = i + 1; j < all.length; j++) {
+      var a = all[i], b = all[j], pair = [a.key, b.key].sort().join('|');
+      if (no[pair]) continue;
+      var sim = Parser.similarity(Parser.exerciseKey(a.name), Parser.exerciseKey(b.name));
+      if (sim >= 0.6) out.push({ a: a, b: b, sim: sim, pair: pair });
+    }
+    return out.sort(function (x, y) { return y.sim - x.sim; });
+  }
+  function mergeExercises(fromKey, toKey, name) {
+    if (fromKey === toKey) return;
+    db.esAlias = db.esAlias || {};
+    db.esAlias[fromKey] = toKey;
+    Object.keys(db.esAlias).forEach(function (k) { if (db.esAlias[k] === fromKey) db.esAlias[k] = toKey; });
+    if (name) { db.esNomi = db.esNomi || {}; db.esNomi[toKey] = name; }
+    if (db.esNomi && db.esNomi[fromKey]) delete db.esNomi[fromKey];
+    persist();
   }
   function stars(v, act) {
     var h = '<span class="stars" role="group" aria-label="Voto">';
@@ -551,12 +590,22 @@
       '<select id="eord" aria-label="Ordine"><option value="n"' + (ui.eord !== 'last' && ui.eord !== 'az' ? ' selected' : '') + '>Più usati</option><option value="last"' + (ui.eord === 'last' ? ' selected' : '') + '>Da più tempo</option><option value="az"' + (ui.eord === 'az' ? ' selected' : '') + '>A-Z</option></select></div>' : '') + '</div>';
     if (!all.length) return h + '<div class="empty"><h2>Nessun esercizio</h2><p>Gli esercizi arrivano dalle scalette: importa i PDF fatti al PC o scrivi la scaletta di un allenamento.</p></div>';
     var q = (ui.eq || '').toLowerCase().trim();
-    var list = all.filter(function (e) { return !q || (e.name + ' ' + (e.desc || '')).toLowerCase().indexOf(q) >= 0; });
+    var list = all.filter(function (e) { return !q || (Object.keys(e.nomi).join(' ') + ' ' + (e.desc || '')).toLowerCase().indexOf(q) >= 0; });
     list.sort(ui.eord === 'last' ? function (a, b) { return (a.last || '9') < (b.last || '9') ? -1 : 1; } :
       ui.eord === 'az' ? function (a, b) { return a.name.localeCompare(b.name, 'it'); } :
       function (a, b) { return b.uses.length - a.uses.length || (a.last < b.last ? 1 : -1); });
+    var dups = q ? [] : duplicates(all);
+    if (dups.length) {
+      h += '<div class="card dups"><div class="card-h"><h3>Forse sono lo stesso esercizio <span class="count">' + dups.length + '</span></h3></div>' +
+        dups.slice(0, 5).map(function (d, i) {
+          return '<div class="dup"><div class="dup-n"><b>' + esc(d.a.name) + '</b> <span class="hint">' + d.a.uses.length + '×</span><br><b>' + esc(d.b.name) + '</b> <span class="hint">' + d.b.uses.length + '×</span></div>' +
+            '<div class="row"><button class="btn small" data-act="dupno" data-pair="' + esc(d.pair) + '">Sono diversi</button><button class="btn small primary" data-act="dupyes" data-i="' + i + '">Unisci</button></div></div>';
+        }).join('') + (dups.length > 5 ? '<p class="hint">Unisci o scarta questi e ti propongo gli altri.</p>' : '') + '</div>';
+      ui.dups = dups;
+    }
     return h + '<div class="card">' + (list.length ? list.map(function (e) {
-      return '<button class="rank" data-act="exopen" data-k="' + esc(e.key) + '"><div class="n">' + esc(e.name) + '<div class="d">' + (e.last ? 'ultima volta ' + esc(fmtShort(e.last)) : 'in programma') + '</div></div><div class="c">' + e.uses.length + '×</div></button>';
+        var nn = Object.keys(e.nomi).length;
+        return '<button class="rank" data-act="exopen" data-k="' + esc(e.key) + '"><div class="n">' + esc(e.name) + '<div class="d">' + (e.last ? 'ultima volta ' + esc(fmtShort(e.last)) : 'in programma') + (nn > 1 ? ' · ' + nn + ' nomi' : '') + '</div></div><div class="c">' + e.uses.length + '×</div></button>';
     }).join('') : '<p class="hint">Nessun esercizio trovato.</p>') + '</div>';
   };
   AFTER.esercizi = function () {
@@ -571,6 +620,13 @@
     var vars = []; e.uses.forEach(function (u) { (u.b.varianti || []).forEach(function (v) { if (vars.indexOf(v) < 0) vars.push(v); }); });
     var h = '<div class="top"><div class="top-row">' + BACK + '<h1>' + esc(e.name) + '</h1></div><div class="sub">' + e.uses.length + (e.uses.length === 1 ? ' volta' : ' volte') +
       (mins.length ? ' · di solito ' + Math.round(mins.reduce(function (a, b) { return a + b; }, 0) / mins.length) + "'" : '') + '</div></div>';
+    var nomi = Object.keys(e.nomi);
+    h += '<div class="card"><div class="card-h"><h3>' + (nomi.length > 1 ? 'Nomi che hai usato' : 'Nome') + '</h3><button class="btn small" data-act="exrename" data-k="' + esc(e.key) + '">Rinomina</button></div>' +
+      '<div class="chips">' + nomi.map(function (n) {
+        var own = Parser.exerciseKey(n), sep = own !== e.key && (db.esAlias || {})[own];
+        return '<span class="chip static">' + esc(n) + ' <small>' + e.nomi[n] + '×</small>' + (sep ? '<button class="x" data-act="exsplit" data-k="' + esc(own) + '" aria-label="Separa">×</button>' : '') + '</span>';
+      }).join('') + '</div>' +
+      '<button class="btn block" style="margin-top:12px" data-act="exmerge" data-k="' + esc(e.key) + '">Unisci con un altro esercizio</button></div>';
     if (e.desc) h += '<div class="card"><h3>Descrizione</h3><div class="text">' + esc(e.desc) + '</div></div>';
     if (vars.length) h += '<div class="card"><h3>Varianti usate</h3>' + vars.map(function (v) { return '<div class="var">' + esc(v) + '</div>'; }).join('') + '</div>';
     h += '<div class="card"><h3>Negli allenamenti</h3>' + e.uses.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (u) {
@@ -617,7 +673,7 @@
     }).join('') + '</div></div>';
     // argomenti
     var tags = {};
-    all.forEach(function (t) { (t.argomenti || []).forEach(function (g) { var k = g.toLowerCase(); if (!tags[k]) tags[k] = { name: g, n: 0, last: '' }; tags[k].n++; if (t.date > tags[k].last) tags[k].last = t.date; }); });
+    all.forEach(function (t) { (t.argomenti || []).forEach(function (g) { var k = Parser.exerciseKey(g) || g.toLowerCase(); if (!tags[k]) tags[k] = { name: g, n: 0, last: '' }; tags[k].n++; if (t.date > tags[k].last) tags[k].last = t.date; }); });
     var list = Object.keys(tags).map(function (k) { return tags[k]; });
     if (list.length) {
       var top = list.slice().sort(function (a, b) { return b.n - a.n || (a.last < b.last ? 1 : -1); });
@@ -784,6 +840,7 @@
     return {
       formato: 'archivio-allenamenti', versione: 1, esportato: new Date().toISOString(), squadra: 'U15 Bulldogs',
       rosa: withInternal ? db.rosa : undefined, ignorati: withInternal ? (db.ignorati || []) : undefined,
+      esercizi: withInternal ? { alias: db.esAlias || {}, nomi: db.esNomi || {}, distinti: db.esDistinti || [] } : undefined,
       allenamenti: sorted().reverse().map(function (t) {
         var o = {
           id: t.id, data: t.date, stagione: t.date ? season(t.date) : '', titolo: t.titolo, squadra: t.squadra, luogo: t.luogo,
@@ -830,6 +887,11 @@
         if (i >= 0) db.allenamenti[i] = t; else db.allenamenti.push(t);
       });
       (o.rosa || []).forEach(function (p) { if (!db.rosa.some(function (q) { return q.id === p.id; })) db.rosa.push(p); });
+      if (o.esercizi) {
+        db.esAlias = Object.assign({}, o.esercizi.alias || {}, db.esAlias || {});
+        db.esNomi = Object.assign({}, o.esercizi.nomi || {}, db.esNomi || {});
+        db.esDistinti = (db.esDistinti || []).concat((o.esercizi.distinti || []).filter(function (x) { return (db.esDistinti || []).indexOf(x) < 0; }));
+      }
       (o.ignorati || []).forEach(function (x) { db.ignorati = db.ignorati || []; if (db.ignorati.indexOf(x) < 0) db.ignorati.push(x); });
       persist(); toast('Copia ripristinata'); tab('lista');
     });
@@ -846,6 +908,20 @@
     }
     processPicked(list);
   };
+
+  /** Chiede quale nome tenere dopo un'unione. */
+  function chooseName(names, cb) {
+    var s = document.getElementById('sheet');
+    s.innerHTML = '<div class="panel"><h3>Quale nome tengo?</h3><p>Gli allenamenti restano come sono: cambia solo come l\'esercizio compare nella libreria.</p>' +
+      names.map(function (n, i) { return '<button class="btn block" style="margin-bottom:8px;justify-content:flex-start" data-n="' + i + '">' + esc(n) + '</button>'; }).join('') +
+      '<button class="btn block ghost" data-s="no">Annulla</button></div>';
+    setTimeout(function () { s.hidden = false; }, 0);
+    s.onclick = function (ev) {
+      var b = ev.target.closest('[data-n],[data-s]');
+      if (ev.target === s || (b && b.dataset.s === 'no')) { s.hidden = true; return; }
+      if (b && b.dataset.n != null) { s.hidden = true; cb(names[+b.dataset.n]); }
+    };
+  }
 
   /* ---------- azioni ---------- */
   var ACT = {
@@ -880,6 +956,60 @@
     },
     ign: function (el) { db.ignorati = (db.ignorati || []).concat([el.dataset.d]); persist(); render(); toast('Nascosto'); },
     blib: function () { libSheet(); },
+    dupno: function (el) { db.esDistinti = (db.esDistinti || []).concat([el.dataset.pair]); persist(); render(); toast('Restano separati'); },
+    dupyes: function (el) {
+      var d = ui.dups[+el.dataset.i]; if (!d) return;
+      chooseName([d.a.name, d.b.name], function (name) {
+        var keep = d.a.uses.length >= d.b.uses.length ? d.a : d.b, drop = keep === d.a ? d.b : d.a;
+        mergeExercises(drop.key, keep.key, name); render(); toast('Uniti: ' + name); N.tick();
+      });
+    },
+    exrename: function (el) {
+      var k = el.dataset.k, e = exercises().filter(function (x) { return x.key === k; })[0];
+      var s = document.getElementById('sheet');
+      s.innerHTML = '<div class="panel"><h3>Rinomina esercizio</h3><p>Cambia solo il nome mostrato: le scalette restano come sono.</p><input class="sheet-q" id="rn" value="' + esc(e.name) + '">' +
+        '<div class="row" style="margin-top:8px"><button class="btn" data-s="no">Annulla</button><button class="btn accent" data-s="ok">Salva</button></div></div>';
+      s.hidden = false;
+      s.onclick = function (ev) {
+        var b = ev.target.closest('[data-s]');
+        if (ev.target === s || (b && b.dataset.s === 'no')) { s.hidden = true; return; }
+        if (b && b.dataset.s === 'ok') { var v = document.getElementById('rn').value.trim(); if (!v) return; db.esNomi = db.esNomi || {}; db.esNomi[k] = v; persist(); s.hidden = true; render(); }
+      };
+    },
+    exsplit: function (el) {
+      var k = el.dataset.k; if (db.esAlias) delete db.esAlias[k];
+      db.esDistinti = (db.esDistinti || []).concat([[k, stack[stack.length - 1].params.k].sort().join('|')]);
+      persist(); render(); toast('Separato');
+    },
+    exmerge: function (el) {
+      var k = el.dataset.k, all = exercises(), me = all.filter(function (x) { return x.key === k; })[0];
+      var others = all.filter(function (x) { return x.key !== k; }).map(function (x) {
+        return { e: x, sim: Parser.similarity(Parser.exerciseKey(me.name), Parser.exerciseKey(x.name)) };
+      }).sort(function (a, b) { return b.sim - a.sim || b.e.uses.length - a.e.uses.length; });
+      var s = document.getElementById('sheet');
+      function list(q) {
+        q = (q || '').toLowerCase();
+        return others.filter(function (o) { return !q || o.e.name.toLowerCase().indexOf(q) >= 0; }).slice(0, 60).map(function (o) {
+          return '<button class="rank" data-m="' + esc(o.e.key) + '"><div class="n">' + esc(o.e.name) + '<div class="d">' + o.e.uses.length + '×' + (o.sim >= 0.6 ? ' · simile' : '') + '</div></div><div class="c">→</div></button>';
+        }).join('') || '<p class="hint">Nessun altro esercizio.</p>';
+      }
+      s.innerHTML = '<div class="panel tall"><h3>Unisci «' + esc(me.name) + '» con…</h3><input type="search" class="sheet-q" placeholder="Cerca esercizio"><div class="lib">' + list('') + '</div><button class="btn block" data-s="no" style="margin-top:10px">Chiudi</button></div>';
+      s.hidden = false;
+      var qi = s.querySelector('.sheet-q'); qi.oninput = function () { s.querySelector('.lib').innerHTML = list(qi.value); };
+      s.onclick = function (ev) {
+        var b = ev.target.closest('[data-m],[data-s]');
+        if (ev.target === s || (b && b.dataset.s === 'no')) { s.hidden = true; return; }
+        if (b && b.dataset.m) {
+          var other = all.filter(function (x) { return x.key === b.dataset.m; })[0];
+          s.hidden = true;
+          chooseName([other.name, me.name], function (name) {
+            var keep = other.uses.length >= me.uses.length ? other : me, drop = keep === other ? me : other;
+            mergeExercises(drop.key, keep.key, name);
+            stack[stack.length - 1].params.k = keep.key; render(); toast('Uniti: ' + name); N.tick();
+          });
+        }
+      };
+    },
     rosa: function () { go('rosa', {}); },
     padd: function () {
       var nm = document.getElementById('pname'), nu = document.getElementById('pnum');
