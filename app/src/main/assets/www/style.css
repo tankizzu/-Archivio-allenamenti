@@ -303,3 +303,21 @@ html.fade, html.fade * { transition: background-color .3s, color .3s, border-col
 .bthumbs { display: flex; gap: 6px; margin-top: 8px; overflow-x: auto; }
 .bthumbs button { flex: none; border: 1px solid var(--line); border-radius: 10px; padding: 0; overflow: hidden; background: #fff; }
 .bthumbs img { height: 84px; width: auto; display: block; }
+
+/* ---------- Libreria esercizi ---------- */
+.fchips { display: flex; gap: 6px; overflow-x: auto; margin: 10px -12px 2px; padding: 0 12px 4px; scrollbar-width: none; }
+.fchips::-webkit-scrollbar { display: none; }
+.fchips .chip { flex: none; white-space: nowrap; }
+.chip small { opacity: .7; font-weight: 600; margin-left: 2px; }
+.excard { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; margin-bottom: 8px; box-shadow: var(--shadow); color: var(--ink); animation: viewIn .32s var(--ease) both; animation-delay: calc(var(--i, 0) * 28ms); transition: transform var(--fast) var(--ease); }
+.excard:active { transform: scale(.985); }
+.exthumb { width: 64px; height: 64px; flex: none; border-radius: 10px; overflow: hidden; background: var(--accent-soft); display: grid; place-items: center; border: 1px solid var(--line); }
+.exthumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; background: #fff; }
+.exthumb span { font-size: 24px; font-weight: 800; color: var(--accent); }
+.excard .main { flex: 1; min-width: 0; }
+.excard .t { font-weight: 650; line-height: 1.3; }
+.excard .m { color: var(--ink-3); font-size: 13px; margin-top: 2px; }
+.tag.gold { background: color-mix(in srgb, var(--gold) 25%, transparent); color: #8a6d00; }
+html.dark .tag.gold { color: var(--gold); }
+button.tag { cursor: pointer; }
+.exnote { width: 100%; min-height: 80px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; background: var(--card); color: var(--ink); resize: vertical; }

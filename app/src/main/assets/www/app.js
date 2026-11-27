@@ -161,6 +161,35 @@
       return e;
     });
   }
+  /* ---------- argomenti degli esercizi ---------- */
+  var CATEGORIE = [
+    { id: 'attivazione', n: 'Attivazione', re: /attivaz|riscald|skip|burpee|mobilit/ },
+    { id: 'palleggio', n: 'Palleggio', re: /palleg|ball ?handling|cambi[oi]? (di )?mano|dribbl|crossover/ },
+    { id: 'passaggio', n: 'Passaggio', re: /passag|tic.?tac|baseball|treccia|scarico/ },
+    { id: 'tiro', n: 'Tiro', re: /\btir[oi]\b|tirare|canestr|terzo tempo|3° tempo|arresto|appoggio/ },
+    { id: 'difesa', n: 'Difesa', re: /difes|close.?out|scivol|tagliafuori|taglia fuori|rimbalz|pressing|anticip|raddopp/ },
+    { id: 'situazioni', n: 'Situazioni 1vs1 e collaborazioni', re: /\d ?vs ?\d|\dc\d|contro|situazion|smarc|taglio|dai e vai|back ?door|pick|blocco|lettura|pericolo|collaboraz/ },
+    { id: 'transizione', n: 'Transizione', re: /transiz|contropiede|fast ?break|ripartenz/ },
+    { id: 'fisico', n: 'Corsa e fisico', re: /\bcorr|scatt|velocit|resisten|rapidit|coordinaz|recuperare/ },
+    { id: 'gioco', n: 'Partita e gioco', re: /partita|gioco libero|flash|minuti di gioco/ }
+  ];
+  var CAT_ALTRO = { id: 'altro', n: 'Altro' };
+  function catById(id) { return CATEGORIE.filter(function (c) { return c.id === id; })[0] || CAT_ALTRO; }
+  function autoCat(e) {
+    var names = Object.keys(e.nomi || {}).concat([e.name]).join(' ').toLowerCase();
+    for (var i = 0; i < CATEGORIE.length; i++) if (CATEGORIE[i].re.test(names)) return CATEGORIE[i].id;
+    var d = (e.desc || '').toLowerCase();
+    for (i = 0; i < CATEGORIE.length; i++) if (CATEGORIE[i].re.test(d)) return CATEGORIE[i].id;
+    return 'altro';
+  }
+  function exCat(e) { return (db.esCat || {})[e.key] || autoCat(e); }
+  /** Esercizio preso dai PDF fatti al PC (Basket Archive): ha i disegni o viene da un PDF. */
+  function fromBA(e) { return !!(e.disegni && e.disegni.length) || e.uses.some(function (u) { var t = byId(u.id); return t && t.fonte === 'pdf'; }); }
+  function usualMin(e) {
+    var m = e.uses.map(function (u) { return u.b.minuti || 0; }).filter(Boolean).sort(function (a, b) { return a - b; });
+    return m.length ? m[Math.floor(m.length / 2)] : null;
+  }
+
   /** Coppie di esercizi con nomi simili, da unire o tenere separati. */
   function prepareDiagrams(all) {
     var list = []; all.forEach(function (e) { (e.disegni || []).forEach(function (d) { list.push(d); }); });
@@ -705,17 +734,31 @@
     var all = exercises();
     var h = '<div class="top"><h1>Esercizi</h1><div class="sub">' + all.length + ' esercizi dalle scalette</div>' +
       (all.length ? '<div class="search"><input type="search" id="eq" placeholder="Cerca esercizio" value="' + esc(ui.eq || '') + '">' +
-      '<select id="eord" aria-label="Ordine"><option value="n"' + (ui.eord !== 'last' && ui.eord !== 'az' ? ' selected' : '') + '>Più usati</option><option value="last"' + (ui.eord === 'last' ? ' selected' : '') + '>Da più tempo</option><option value="az"' + (ui.eord === 'az' ? ' selected' : '') + '>A-Z</option></select></div>' : '') + '</div>';
+      '<select id="eord" aria-label="Ordine"><option value="n"' + (ui.eord !== 'last' && ui.eord !== 'az' ? ' selected' : '') + '>Più usati</option><option value="last"' + (ui.eord === 'last' ? ' selected' : '') + '>Da più tempo</option><option value="az"' + (ui.eord === 'az' ? ' selected' : '') + '>A-Z</option><option value="cat"' + (ui.eord === 'cat' ? ' selected' : '') + '>Per argomento</option></select></div>' : '') + '</div>';
     if (!all.length) return h + '<div class="empty"><h2>Nessun esercizio</h2><p>Gli esercizi arrivano dalle scalette: importa i PDF fatti al PC o scrivi la scaletta di un allenamento.</p></div>';
     var q = (ui.eq || '').toLowerCase().trim();
-    var list = all.filter(function (e) { return !q || (Object.keys(e.nomi).join(' ') + ' ' + (e.desc || '')).toLowerCase().indexOf(q) >= 0; });
+    all.forEach(function (e) { e.cat = exCat(e); e.ba = fromBA(e); });
+    var counts = {}; all.forEach(function (e) { if (!ui.eba || e.ba) counts[e.cat] = (counts[e.cat] || 0) + 1; });
+    var nBA = all.filter(function (e) { return e.ba; }).length;
+    h += '<div class="fchips">' +
+      '<button class="chip' + (ui.eba ? ' on' : '') + '" data-act="eba">Basket Archive <small>' + nBA + '</small></button>' +
+      '<button class="chip' + (!ui.ecat ? ' on' : '') + '" data-act="ecat" data-c="">Tutti</button>' +
+      CATEGORIE.concat([CAT_ALTRO]).filter(function (c) { return counts[c.id]; }).map(function (c) {
+        return '<button class="chip' + (ui.ecat === c.id ? ' on' : '') + '" data-act="ecat" data-c="' + c.id + '">' + esc(c.n) + ' <small>' + counts[c.id] + '</small></button>';
+      }).join('') + '</div>';
+    var list = all.filter(function (e) {
+      if (ui.eba && !e.ba) return false;
+      if (ui.ecat && e.cat !== ui.ecat) return false;
+      return !q || (Object.keys(e.nomi).join(' ') + ' ' + (e.desc || '')).toLowerCase().indexOf(q) >= 0;
+    });
     list.sort(ui.eord === 'last' ? function (a, b) { return (a.last || '9') < (b.last || '9') ? -1 : 1; } :
+      ui.eord === 'cat' ? function (a, b) { return CATEGORIE.indexOf(catById(a.cat)) - CATEGORIE.indexOf(catById(b.cat)) || b.uses.length - a.uses.length; } :
       ui.eord === 'az' ? function (a, b) { return a.name.localeCompare(b.name, 'it'); } :
       function (a, b) { return b.uses.length - a.uses.length || (a.last < b.last ? 1 : -1); });
     var todo = trainingsToAnalyze();
     if (!q && todo.length) h += '<div class="card menu"><h3>Disegni degli esercizi</h3><p>Ritaglio i disegni dai PDF di ' + todo.length + (todo.length === 1 ? ' allenamento' : ' allenamenti') + ' per confrontarli.</p>' +
       (ui.analyzing ? '<div class="progress"><i style="width:' + Math.round(ui.analyzing.done / ui.analyzing.total * 100) + '%"></i></div><div class="hint">Analizzo ' + ui.analyzing.done + ' di ' + ui.analyzing.total + '…</div>' : '<button class="btn accent block" data-act="analyze">Analizza i disegni</button>') + '</div>';
-    var dups = q ? [] : duplicates(all);
+    var dups = q || ui.ecat || ui.eba ? [] : duplicates(all);
     if (dups.length) {
       h += '<div class="card dups"><div class="card-h"><h3>Forse sono lo stesso esercizio <span class="count">' + dups.length + '</span></h3></div>' +
         dups.slice(0, 5).map(function (d, i) {
@@ -729,10 +772,17 @@
         }).join('') + (dups.length > 5 ? '<p class="hint">Unisci o scarta questi e ti propongo gli altri.</p>' : '') + '</div>';
       ui.dups = dups;
     }
-    return h + '<div class="card">' + (list.length ? list.map(function (e) {
-        var nn = Object.keys(e.nomi).length;
-        return '<button class="rank" data-act="exopen" data-k="' + esc(e.key) + '"><div class="n">' + esc(e.name) + '<div class="d">' + (e.last ? 'ultima volta ' + esc(fmtShort(e.last)) : 'in programma') + (nn > 1 ? ' · ' + nn + ' nomi' : '') + '</div></div><div class="c">' + e.uses.length + '×</div></button>';
-    }).join('') : '<p class="hint">Nessun esercizio trovato.</p>') + '</div>';
+    var lastCat = null, idx = 0;
+    return h + (list.length ? list.map(function (e) {
+      var head = '';
+      if (ui.eord === 'cat' && e.cat !== lastCat) { lastCat = e.cat; head = '<div class="month"><span>' + esc(catById(e.cat).n) + '</span></div>'; }
+      var um = usualMin(e), nn = Object.keys(e.nomi).length, dg = (e.disegni || [])[0];
+      var meta = [um ? um + "'" : '', e.uses.length + (e.uses.length === 1 ? ' volta' : ' volte'), e.last ? 'ultima ' + fmtShort(e.last) : 'in programma', nn > 1 ? nn + ' nomi' : ''].filter(Boolean).join(' · ');
+      return head + '<button class="excard" style="--i:' + Math.min(idx++, 12) + '" data-act="exopen" data-k="' + esc(e.key) + '">' +
+        '<div class="exthumb">' + (dg ? '<img src="' + esc(N.url(dg.s)) + '" alt="" loading="lazy">' : '<span>' + esc(catById(e.cat).n.charAt(0)) + '</span>') + '</div>' +
+        '<div class="main"><div class="t">' + esc(e.name) + '</div><div class="m">' + esc(meta) + '</div>' +
+        '<div class="tags"><span class="tag">' + esc(catById(e.cat).n) + '</span>' + (e.ba ? '<span class="tag gold">Basket Archive</span>' : '') + '</div></div></button>';
+    }).join('') : '<div class="empty"><p>Nessun esercizio trovato.</p></div>');
   };
   AFTER.esercizi = function () {
     if (!ui.analyzing && !ui.autoAnalyzed && trainingsToAnalyze().length) { ui.autoAnalyzed = true; setTimeout(analyzeAll, 300); }
@@ -745,8 +795,14 @@
     if (!e) return '<div class="top"><div class="top-row">' + BACK + '<h1>Esercizio</h1></div></div><div class="empty"><p>Non è in nessuna scaletta.</p></div>';
     var mins = e.uses.map(function (u) { return u.b.minuti || 0; }).filter(Boolean);
     var vars = []; e.uses.forEach(function (u) { (u.b.varianti || []).forEach(function (v) { if (vars.indexOf(v) < 0) vars.push(v); }); });
-    var h = '<div class="top"><div class="top-row">' + BACK + '<h1>' + esc(e.name) + '</h1></div><div class="sub">' + e.uses.length + (e.uses.length === 1 ? ' volta' : ' volte') +
-      (mins.length ? ' · di solito ' + Math.round(mins.reduce(function (a, b) { return a + b; }, 0) / mins.length) + "'" : '') + '</div></div>';
+    var cat = catById(exCat(e)), ba = fromBA(e);
+    var dates = e.uses.map(function (u) { return u.date; }).filter(Boolean).sort();
+    var h = '<div class="top"><div class="top-row">' + BACK + '<h1>' + esc(e.name) + '</h1></div>' +
+      '<div class="tags" style="margin-top:6px"><button class="tag" data-act="excat" data-k="' + esc(e.key) + '">' + esc(cat.n) + ' ✎</button>' + (ba ? '<span class="tag gold">Basket Archive</span>' : '') + '</div></div>';
+    var mn = mins.length ? Math.min.apply(null, mins) : null, mx = mins.length ? Math.max.apply(null, mins) : null;
+    h += '<div class="kpis"><div class="kpi"><b>' + e.uses.length + '</b><span>' + (e.uses.length === 1 ? 'volta' : 'volte') + '</span></div>' +
+      '<div class="kpi"><b>' + (usualMin(e) ? usualMin(e) + "'" : '—') + '</b><span>' + (mn != null && mn !== mx ? 'da ' + mn + "' a " + mx + "'" : 'di solito') + '</span></div>' +
+      '<div class="kpi"><b>' + (dates.length ? esc(fmtShort(dates[dates.length - 1])) : '—') + '</b><span>' + (dates.length > 1 ? 'prima ' + esc(fmtShort(dates[0])) : 'ultima volta') + '</span></div></div>';
     var nomi = Object.keys(e.nomi);
     h += '<div class="card"><div class="card-h"><h3>' + (nomi.length > 1 ? 'Nomi che hai usato' : 'Nome') + '</h3><button class="btn small" data-act="exrename" data-k="' + esc(e.key) + '">Rinomina</button></div>' +
       '<div class="chips">' + nomi.map(function (n) {
@@ -761,11 +817,24 @@
     }
     if (e.desc) h += '<div class="card"><h3>Descrizione</h3><div class="text">' + esc(e.desc) + '</div></div>';
     if (vars.length) h += '<div class="card"><h3>Varianti usate</h3>' + vars.map(function (v) { return '<div class="var">' + esc(v) + '</div>'; }).join('') + '</div>';
+    h += '<div class="card"><h3>Le tue note</h3><textarea class="exnote" data-k="' + esc(e.key) + '" placeholder="Cosa funziona, cosa cambiare, a che età proporlo…">' + esc((db.esNote || {})[e.key] || '') + '</textarea></div>';
     h += '<div class="card"><h3>Negli allenamenti</h3>' + e.uses.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (u) {
       var t = byId(u.id);
-      return '<button class="rank" data-act="open" data-id="' + u.id + '"><div class="n">' + esc(fmtLong(u.date)) + '<div class="d">' + esc(t ? t.titolo : '') + '</div></div><div class="c" style="width:auto">' + (u.b.minuti ? u.b.minuti + "'" : '') + '</div></button>';
+      var bl = t ? (t.blocchi || []) : [], pos = -1;
+      bl.forEach(function (b, i) { if (pos < 0 && exKey(b.titolo) === e.key) pos = i; });
+      var prev = pos > 0 ? bl[pos - 1].titolo : '', next = pos >= 0 && pos < bl.length - 1 ? bl[pos + 1].titolo : '';
+      var ctx = (pos >= 0 ? 'esercizio ' + (pos + 1) + ' di ' + bl.length : '') + (prev ? ' · dopo «' + prev + '»' : '') + (next ? ' · prima di «' + next + '»' : '');
+      return '<button class="rank" data-act="open" data-id="' + u.id + '"><div class="n">' + esc(fmtLong(u.date)) + '<div class="d">' + esc(t ? t.titolo : '') + '</div>' + (ctx ? '<div class="d">' + esc(ctx) + '</div>' : '') + '</div><div class="c" style="width:auto">' + (u.b.minuti ? u.b.minuti + "'" : '') + '</div></button>';
     }).join('') + '</div>';
     return h;
+  };
+
+  AFTER.esercizio = function () {
+    view.onchange = function (ev) {
+      var el = ev.target; if (!el.classList.contains('exnote')) return;
+      db.esNote = db.esNote || {}; if (el.value.trim()) db.esNote[el.dataset.k] = el.value; else delete db.esNote[el.dataset.k];
+      persist(); toast('Nota salvata');
+    };
   };
 
   /** Giorni di allenamento (lun/mer/ven) della stagione senza scheda. */
@@ -976,7 +1045,7 @@
     return {
       formato: 'archivio-allenamenti', versione: 1, esportato: new Date().toISOString(), squadra: 'U15 Bulldogs',
       rosa: withInternal ? db.rosa : undefined, ignorati: withInternal ? (db.ignorati || []) : undefined,
-      esercizi: withInternal ? { alias: db.esAlias || {}, nomi: db.esNomi || {}, distinti: db.esDistinti || [] } : undefined,
+      esercizi: withInternal ? { alias: db.esAlias || {}, nomi: db.esNomi || {}, distinti: db.esDistinti || [], argomenti: db.esCat || {}, note: db.esNote || {} } : undefined,
       allenamenti: sorted().reverse().map(function (t) {
         var o = {
           id: t.id, data: t.date, stagione: t.date ? season(t.date) : '', titolo: t.titolo, squadra: t.squadra, luogo: t.luogo,
@@ -1026,6 +1095,8 @@
       if (o.esercizi) {
         db.esAlias = Object.assign({}, o.esercizi.alias || {}, db.esAlias || {});
         db.esNomi = Object.assign({}, o.esercizi.nomi || {}, db.esNomi || {});
+        db.esCat = Object.assign({}, o.esercizi.argomenti || {}, db.esCat || {});
+        db.esNote = Object.assign({}, o.esercizi.note || {}, db.esNote || {});
         db.esDistinti = (db.esDistinti || []).concat((o.esercizi.distinti || []).filter(function (x) { return (db.esDistinti || []).indexOf(x) < 0; }));
       }
       (o.ignorati || []).forEach(function (x) { db.ignorati = db.ignorati || []; if (db.ignorati.indexOf(x) < 0) db.ignorati.push(x); });
@@ -1094,6 +1165,23 @@
     ign: function (el) { db.ignorati = (db.ignorati || []).concat([el.dataset.d]); persist(); render(); toast('Nascosto'); },
     blib: function () { libSheet(); },
     analyze: function () { analyzeAll(); },
+    ecat: function (el) { ui.ecat = el.dataset.c || ''; render(); N.tick(); },
+    eba: function () { ui.eba = !ui.eba; render(); N.tick(); },
+    excat: function (el) {
+      var k = el.dataset.k, s = document.getElementById('sheet'), cur = (db.esCat || {})[k];
+      s.innerHTML = '<div class="panel"><h3>Argomento dell\'esercizio</h3><p>Lo scelgo in automatico dal nome; qui puoi cambiarlo.</p><div class="chips">' +
+        CATEGORIE.concat([CAT_ALTRO]).map(function (c) { return '<button class="chip' + (cur === c.id ? ' on' : '') + '" data-c="' + c.id + '">' + esc(c.n) + '</button>'; }).join('') +
+        '</div><button class="btn block ghost" style="margin-top:10px" data-c="auto">Torna all\'automatico</button></div>';
+      s.hidden = false;
+      s.onclick = function (ev) {
+        var b = ev.target.closest('[data-c]');
+        if (ev.target === s) { s.hidden = true; return; }
+        if (!b) return;
+        db.esCat = db.esCat || {};
+        if (b.dataset.c === 'auto') delete db.esCat[k]; else db.esCat[k] = b.dataset.c;
+        persist(); s.hidden = true; render(); N.tick();
+      };
+    },
     dupno: function (el) { db.esDistinti = (db.esDistinti || []).concat([el.dataset.pair]); persist(); render(); toast('Restano separati'); },
     dupyes: function (el) {
       var d = ui.dups[+el.dataset.i]; if (!d) return;
