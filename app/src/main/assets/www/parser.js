@@ -49,6 +49,7 @@
       var y = +m[1], mo = +m[2], d = +m[3];
       if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) { date = m[1] + '-' + m[2] + '-' + m[3]; rest = m[4]; }
     }
+    rest = rest.replace(/\s*[-_]\s*\d{4}-\d{2}-\d{2}\s*$/, '').replace(/\s*\(\d+\)\s*$/, '');
     var isActivation = /^attivazione(?=[\s_-]|$)/i.test(rest);
     if (isActivation) rest = rest.replace(/^attivazione[\s_-]*/i, '');
     return { date: date, title: cleanTitle(rest), isActivation: isActivation, ext: ext };
@@ -146,6 +147,11 @@
         titolo = fase;
       }
       if (!titolo && fase) titolo = fase;
+      // numeri dei disegni rimasti attaccati al titolo ("1 Mirror", "Close out 3")
+      titolo = titolo.replace(/^(\d{1,2}\s+)+(?=[A-Za-zÀ-ú])/, '').replace(/(\s+\d{1,2})+$/, '').trim();
+      // "Esercizio – variabile: …" -> stesso esercizio, con la variante
+      var mv = titolo.match(/^(.*?)\s*[–—-]\s*variabil[ei]\s*:?\s*(.*)$/i);
+      if (mv && mv[1]) { titolo = mv[1].trim(); if (mv[2]) varianti.unshift(mv[2].trim()); }
       out.blocchi.push({
         n: mk.n, minuti: mk.min, inizio: mk.a, fine: mk.b,
         fase: fase, titolo: titolo, descrizione: desc.join('\n'), varianti: varianti
@@ -324,7 +330,7 @@
           if (h.obiettivo && !t.obiettivo) t.obiettivo = h.obiettivo;
         });
       }
-      t.allegati.forEach(function (a, k) { if (items[k].file.ocr) a.testo = items[k].file.ocr; });
+      t.allegati.forEach(function (a, k) { var tx = items[k].file.ocr || items[k].file.pdfText; if (tx) a.testo = tx; });
       titles.forEach(function (x) { tagsFromTitle(x).forEach(function (g) { if (t.argomenti.indexOf(g) < 0) t.argomenti.push(g); }); });
       return t;
     });

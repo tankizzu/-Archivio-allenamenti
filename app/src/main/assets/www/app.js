@@ -141,7 +141,11 @@
         var e = map[k];
         var nm = (b.titolo || '').trim();
         e.nomi[nm] = (e.nomi[nm] || 0) + 1;
-        e.uses.push({ id: t.id, date: t.date, b: b });
+        var same = e.uses.filter(function (u) { return u.id === t.id; })[0];
+        if (same) {
+          // stesso esercizio ripetuto nello stesso allenamento (es. con una variante): conta una volta
+          same.b = { titolo: same.b.titolo, minuti: (same.b.minuti || 0) + (b.minuti || 0), descrizione: same.b.descrizione || b.descrizione, varianti: (same.b.varianti || []).concat(b.varianti || []) };
+        } else e.uses.push({ id: t.id, date: t.date, b: b });
         if (!isFuture(t) && t.date > e.last) e.last = t.date;
         if (b.descrizione && (!e.desc || b.descrizione.length > e.desc.length)) e.desc = b.descrizione;
       });
@@ -325,6 +329,8 @@
     var h = '<div class="hero"><div class="hero-top"><div><div class="k">Stagione ' + esc(season(td)) + '</div><div class="hero-n">' + st.length + ' <small>allenamenti · ' + String(Math.round(mins / 6) / 10).replace('.', ',') + 'h</small></div></div>' +
       '<svg class="hero-ball" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="20"/><path d="M24 4v40M4 24h40M10 10c8 8 8 20 0 28M38 10c-8 8-8 20 0 28"/></svg></div>';
     var rows = [];
+    var lastT = done().filter(function (t) { return t.date; }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (a.modificato || '') < (b.modificato || '') ? 1 : -1; })[0];
+    if (lastT && lastT !== todayT) rows.push(['Ultimo', fmtShort(lastT.date) + ' · ' + (lastT.titolo || 'Allenamento'), 'open', lastT.id]);
     if (Parser.weekdayDefaults(td) && !gameOn(td)) {
       rows.push(todayT ? ['Oggi', todayT.titolo || 'Allenamento', 'open', todayT.id] : ['Oggi', 'Allenamento senza scheda: scrivila', 'newon', td]);
     }
@@ -531,7 +537,7 @@
           return ocrText(f.stored).then(function (tx) { if (tx) f.ocr = tx; imp.pendingFiles.push(f); });
         }
         imp.what = 'Leggo i PDF…';
-        return pdfText(f.stored).then(function (txt) { f.pdf = Parser.parsePdfText(txt); }, function () { f.pdf = null; })
+        return pdfText(f.stored).then(function (txt) { f.pdfText = txt; f.pdf = Parser.parsePdfText(txt); }, function () { f.pdf = null; })
           .then(function () { imp.pendingFiles.push(f); });
       }).then(function () { imp.done++; if (stack[stack.length - 1].name === 'importa') render(); });
     });
@@ -1044,7 +1050,7 @@
         var chain = Promise.resolve(), blocks = [], hand = [];
         files.forEach(function (f) {
           chain = chain.then(function () {
-            if (isPdf(f)) return pdfText(f.stored).then(function (tx) { blocks = blocks.concat(Parser.parsePdfText(tx).blocchi); }, function () {});
+            if (isPdf(f)) return pdfText(f.stored).then(function (tx) { f.testo = tx; blocks = blocks.concat(Parser.parsePdfText(tx).blocchi); }, function () {});
             if (!canOcr) return;
             return ocrText(f.stored).then(function (tx) { if (tx) { f.testo = tx; hand = hand.concat(Parser.parseHandText(tx).blocchi); } });
           });
