@@ -347,13 +347,23 @@
     var dir = stack.length === 1 ? (TABS.indexOf(name) > TABS.indexOf(ui.tab) ? 'fwd' : 'back') : 'tab';
     ui.tab = name; stack = [{ name: name, params: {} }]; render(dir); window.scrollTo(0, 0); N.tick();
   }
+  // dentro una fila che scorre in orizzontale (filtri, miniature) il dito scorre quella, non cambia scheda
+  function inHScroll(el) {
+    for (; el && el !== document.body; el = el.parentElement) {
+      if (el.scrollWidth > el.clientWidth + 2) {
+        var ox = getComputedStyle(el).overflowX;
+        if (ox === 'auto' || ox === 'scroll') return true;
+      }
+    }
+    return false;
+  }
   // scorrimento col dito tra le schede (come in Calendari Basket)
   (function () {
     var sx = 0, sy = 0, st = 0, ok = false;
     document.addEventListener('touchstart', function (e) {
       if (e.touches.length !== 1) { ok = false; return; }
       var t = e.target;
-      ok = stack.length === 1 && !(t.closest && t.closest('input,select,textarea,#sheet,#viewer,.bars,.chips'));
+      ok = stack.length === 1 && !(t.closest && t.closest('input,select,textarea,#sheet,#viewer,.bars,.chips,.fchips,.bthumbs')) && !inHScroll(t);
       sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
     }, { passive: true });
     document.addEventListener('touchend', function (e) {
