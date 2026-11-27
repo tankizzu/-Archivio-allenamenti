@@ -729,6 +729,10 @@
     var ng = db.partite.length;
     return '<div class="top"><h1>Dati</h1><div class="sub">Versione ' + esc(N.version()) + '</div></div>' +
       (ui.update ? '<button class="banner new" data-act="getupdate">Nuova versione v' + ui.update.n + ': tocca per scaricarla →</button>' : '') +
+      '<div class="card menu"><h3>Aspetto</h3><div class="seg" role="radiogroup" aria-label="Tema">' +
+        [['auto', 'Automatico'], ['chiaro', 'Chiaro'], ['scuro', 'Scuro']].map(function (o) {
+          return '<button role="radio" aria-checked="' + ((db.tema || 'auto') === o[0]) + '" class="' + ((db.tema || 'auto') === o[0] ? 'on' : '') + '" data-act="tema" data-v="' + o[0] + '">' + o[1] + '</button>';
+        }).join('') + '</div><p class="hint" style="margin:8px 0 0">Automatico segue il tema del telefono.</p></div>' +
       '<div class="card menu"><h3>Rosa</h3><p>' + (activePlayers().length ? activePlayers().length + ' ragazzi. Servono per segnare le presenze.' : 'Aggiungi i ragazzi per segnare le presenze a ogni allenamento.') + '</p><button class="btn block" data-act="rosa">' + (db.rosa.length ? 'Modifica la rosa' : 'Prepara la rosa') + '</button></div>' +
       '<div class="card menu"><h3>Partite</h3><p>' + (ng ? ng + ' partite Under 15 prese da Calendari Basket' + (db.partiteAgg ? ', aggiornate ' + esc(fmtShort(db.partiteAgg.slice(0, 10))) : '') + '. Nei giorni di partita l\'allenamento non conta come mancante.' : 'Prendo le partite Under 15 da Calendari Basket (serve internet).') + '</p><button class="btn block" data-act="syncgames">Aggiorna partite</button></div>' +
       '<div class="card menu"><h3>Importa</h3><p>PDF e foto dalla cartella di Drive. Puoi rifarlo quando vuoi: i file già presenti vengono saltati.</p><button class="btn accent block" data-act="import">Importa file</button></div>' +
@@ -1041,6 +1045,7 @@
     },
     checked: function () { var t = byId(stack[stack.length - 1].params.id); delete t.daControllare; persist(); render(); toast('Segnata come controllata'); },
     syncgames: function () { syncGames(true); },
+    tema: function (el) { db.tema = el.dataset.v; persist(); applyTheme(true); render(); N.tick(); },
     checkupd: function () { checkUpdate(true); },
     getupdate: function () { if (ui.update) N.openUrl(ui.update.url); },
     reparse: function () {
@@ -1143,9 +1148,16 @@
   }
   /* ---------- tema chiaro / scuro ---------- */
   var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-  function applyBars() { var dark = !!(mq && mq.matches); N.bars(dark ? '#0F1420' : '#F6F5F2', dark); }
-  if (mq && mq.addEventListener) mq.addEventListener('change', applyBars);
-  applyBars();
+  function applyTheme(animate) {
+    var pref = db.tema || 'auto';
+    var dark = pref === 'scuro' || (pref === 'auto' && !!(mq && mq.matches));
+    var root = document.documentElement;
+    if (animate) { root.classList.add('fade'); setTimeout(function () { root.classList.remove('fade'); }, 350); }
+    root.classList.toggle('dark', dark);
+    N.bars(dark ? '#0F1420' : '#F6F5F2', dark);
+  }
+  if (mq && mq.addEventListener) mq.addEventListener('change', function () { applyTheme(true); });
+  applyTheme(false);
 
   stack = [{ name: 'lista', params: {} }];
   render();
