@@ -38,3 +38,8 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // lettura del testo dalle foto dei fogli, tutto sul telefono (modello incluso nell'app)
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+}

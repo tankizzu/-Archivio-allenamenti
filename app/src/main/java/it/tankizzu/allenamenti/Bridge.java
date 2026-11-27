@@ -5,6 +5,16 @@ import android.net.Uri;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.widget.Toast;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
+import android.view.Window;
+
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+
+import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -106,5 +116,94 @@ public class Bridge {
     public String appVersion() {
         try { return activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName; }
         catch (Exception e) { return ""; }
+    }
+
+    @JavascriptInterface
+    public int versionCode() {
+        try { return activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionCode; }
+        catch (Exception e) { return 0; }
+    }
+
+    @JavascriptInterface
+    public void openUrl(String url) {
+        if (url == null || !url.startsWith("https://")) return;
+        activity.runOnUiThread(() -> {
+            try { activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+            catch (Exception e) { toast("Non riesco ad aprire il link"); }
+        });
+    }
+
+    /** Scarica un testo da internet (partite di Calendari Basket, versione nuova). */
+    @JavascriptInterface
+    public void fetchAsync(String url, String id) {
+        if (url == null || !url.startsWith("https://")) return;
+        new Thread(() -> {
+            boolean ok = false;
+            String text = "";
+            try {
+                java.net.HttpURLConnection con = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                con.setConnectTimeout(8000);
+                con.setReadTimeout(15000);
+                con.setRequestProperty("User-Agent", "ArchivioAllenamenti");
+                con.setRequestProperty("Cache-Control", "no-cache");
+                if (con.getResponseCode() == 200) {
+                    try (InputStream in = con.getInputStream()) {
+                        text = new String(MainActivity.readAll(in), StandardCharsets.UTF_8);
+                        ok = true;
+                    }
+                }
+                con.disconnect();
+            } catch (Exception ignored) { }
+            activity.runJs("window.onFetch && window.onFetch(" + JSONObject.quote(id) + "," + ok + "," + JSONObject.quote(text) + ")");
+        }).start();
+    }
+
+    /** Legge il testo di una foto, sul telefono (ML Kit, senza internet né account). */
+    @JavascriptInterface
+    public boolean canOcr() { return true; }
+
+    @JavascriptInterface
+    public void ocr(String stored, String id) {
+        final File f = attach(stored);
+        if (f == null) { ocrDone(id, false, ""); return; }
+        activity.runOnUiThread(() -> {
+            try {
+                InputImage img = InputImage.fromFilePath(activity, Uri.fromFile(f));
+                final TextRecognizer rec = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+                rec.process(img)
+                        .addOnSuccessListener(text -> { ocrDone(id, true, text.getText()); rec.close(); })
+                        .addOnFailureListener(e -> { ocrDone(id, false, ""); rec.close(); });
+            } catch (Exception e) { ocrDone(id, false, ""); }
+        });
+    }
+
+    private void ocrDone(String id, boolean ok, String text) {
+        activity.runJs("window.onOcr && window.onOcr(" + JSONObject.quote(id) + "," + ok + "," + JSONObject.quote(text == null ? "" : text) + ")");
+    }
+
+    @JavascriptInterface
+    public void tick() {
+        activity.runOnUiThread(() -> {
+            View v = activity.getWindow().getDecorView();
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        });
+    }
+
+    /** Colore delle barre di sistema, per seguire il tema chiaro/scuro della pagina. */
+    @JavascriptInterface
+    public void setBars(String color, boolean dark) {
+        activity.runOnUiThread(() -> {
+            try {
+                Window w = activity.getWindow();
+                int c = android.graphics.Color.parseColor(color);
+                w.setStatusBarColor(c);
+                w.setNavigationBarColor(c);
+                View v = w.getDecorView();
+                int flags = v.getSystemUiVisibility();
+                if (dark) flags &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+                else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                v.setSystemUiVisibility(flags);
+            } catch (Exception ignored) { }
+        });
     }
 }

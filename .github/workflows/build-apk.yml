@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'prova-*']
     paths-ignore:
       - 'README.md'
       - 'docs/**'
@@ -39,6 +39,7 @@ jobs:
           path: ArchivioAllenamenti-v${{ github.run_number }}.apk
 
       - name: Pubblica release
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
