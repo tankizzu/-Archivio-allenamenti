@@ -179,7 +179,9 @@
       var comparable = !!draw;
       // nomi un po' simili ma disegni chiaramente diversi: non li propongo
       if (comparable && draw.s < 0.3 && sim < 0.8) continue;
-      if (sim >= 0.6 || (draw && draw.s >= 0.6)) out.push({ a: a, b: b, sim: sim, draw: draw, pair: pair, score: Math.max(sim, draw ? draw.s : 0) + (draw ? draw.s * .2 : 0) });
+      // senza i due disegni da guardare non si può decidere: la coppia non viene proposta
+      if (!comparable) continue;
+      if (sim >= 0.6 || draw.s >= 0.6) out.push({ a: a, b: b, sim: sim, draw: draw, pair: pair, score: Math.max(sim, draw ? draw.s : 0) + (draw ? draw.s * .2 : 0) });
     }
     return out.sort(function (x, y) { return y.score - x.score; });
   }
@@ -711,7 +713,7 @@
       ui.eord === 'az' ? function (a, b) { return a.name.localeCompare(b.name, 'it'); } :
       function (a, b) { return b.uses.length - a.uses.length || (a.last < b.last ? 1 : -1); });
     var todo = trainingsToAnalyze();
-    if (!q && todo.length) h += '<div class="card menu"><h3>Disegni degli esercizi</h3><p>' + todo.length + (todo.length === 1 ? ' allenamento ha' : ' allenamenti hanno') + ' PDF con disegni non ancora analizzati. Li ritaglio e li confronto, così per i possibili doppioni vedi i disegni affiancati.</p>' +
+    if (!q && todo.length) h += '<div class="card menu"><h3>Disegni degli esercizi</h3><p>Ritaglio i disegni dai PDF di ' + todo.length + (todo.length === 1 ? ' allenamento' : ' allenamenti') + ' per confrontarli.</p>' +
       (ui.analyzing ? '<div class="progress"><i style="width:' + Math.round(ui.analyzing.done / ui.analyzing.total * 100) + '%"></i></div><div class="hint">Analizzo ' + ui.analyzing.done + ' di ' + ui.analyzing.total + '…</div>' : '<button class="btn accent block" data-act="analyze">Analizza i disegni</button>') + '</div>';
     var dups = q ? [] : duplicates(all);
     if (dups.length) {
@@ -733,6 +735,7 @@
     }).join('') : '<p class="hint">Nessun esercizio trovato.</p>') + '</div>';
   };
   AFTER.esercizi = function () {
+    if (!ui.analyzing && !ui.autoAnalyzed && trainingsToAnalyze().length) { ui.autoAnalyzed = true; setTimeout(analyzeAll, 300); }
     var q = document.getElementById('eq'), o = document.getElementById('eord');
     if (q) q.addEventListener('input', function () { ui.eq = q.value; var pos = q.selectionStart; render(); var q2 = document.getElementById('eq'); q2.focus(); q2.setSelectionRange(pos, pos); });
     if (o) o.addEventListener('change', function () { ui.eord = o.value; render(); });
