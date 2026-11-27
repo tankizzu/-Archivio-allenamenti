@@ -251,7 +251,50 @@
     if (stack.length > 1) { stack.pop(); render('back'); window.scrollTo(0, scrolls[stack.length - 1] || 0); return true; }
     return false;
   }
-  function tab(name) { if (ui.tab === name && stack.length === 1) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; } ui.tab = name; stack = [{ name: name, params: {} }]; render('tab'); window.scrollTo(0, 0); }
+  var TABS = ['lista', 'esercizi', 'stat', 'altro'];
+  function tab(name) {
+    if (ui.tab === name && stack.length === 1) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    var dir = stack.length === 1 ? (TABS.indexOf(name) > TABS.indexOf(ui.tab) ? 'fwd' : 'back') : 'tab';
+    ui.tab = name; stack = [{ name: name, params: {} }]; render(dir); window.scrollTo(0, 0); N.tick();
+  }
+  // scorrimento col dito tra le schede (come in Calendari Basket)
+  (function () {
+    var sx = 0, sy = 0, st = 0, ok = false;
+    document.addEventListener('touchstart', function (e) {
+      if (e.touches.length !== 1) { ok = false; return; }
+      var t = e.target;
+      ok = stack.length === 1 && !(t.closest && t.closest('input,select,textarea,#sheet,#viewer,.bars,.chips'));
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
+    }, { passive: true });
+    document.addEventListener('touchend', function (e) {
+      if (!ok) return;
+      var dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6 && Date.now() - st < 600) {
+        var i = TABS.indexOf(ui.tab) + (dx < 0 ? 1 : -1);
+        if (i >= 0 && i < TABS.length) tab(TABS[i]);
+      }
+    }, { passive: true });
+  })();
+  /* coriandoli coi colori Bulldogs, per le 5 stelle */
+  function confetti() {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var cols = ['#2443c8', '#f2c500', '#ffffff'], c = document.createElement('canvas'), dpr = window.devicePixelRatio || 1;
+    c.className = 'confetti'; c.width = innerWidth * dpr; c.height = innerHeight * dpr; document.body.appendChild(c);
+    var x = c.getContext('2d'); x.scale(dpr, dpr);
+    var P = [];
+    for (var i = 0; i < 120; i++) P.push({ x: innerWidth / 2 + (Math.random() - .5) * 80, y: innerHeight * .4, vx: (Math.random() - .5) * 12, vy: -Math.random() * 12 - 4, r: Math.random() * Math.PI, vr: (Math.random() - .5) * .3, w: 6 + Math.random() * 6, h: 4 + Math.random() * 4, col: cols[i % 3] });
+    var t0 = performance.now();
+    (function frame(t) {
+      var dt = Math.min(2, (t - (frame.last || t)) / 16.7); frame.last = t;
+      x.clearRect(0, 0, innerWidth, innerHeight);
+      P.forEach(function (p) {
+        p.vy += .35 * dt; p.vx *= .99; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt;
+        x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.fillStyle = p.col; x.globalAlpha = Math.max(0, 1 - (t - t0) / 2000);
+        x.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); x.restore();
+      });
+      if (t - t0 < 2000) requestAnimationFrame(frame); else c.remove();
+    })(t0);
+  }
   window.onBack = function () {
     var v = document.getElementById('viewer');
     if (!v.hidden) { v.hidden = true; v.innerHTML = ''; return true; }
@@ -290,7 +333,7 @@
       var hay = [t.titolo, t.luogo, t.obiettivo, t.note, (t.argomenti || []).join(' ')].concat((t.blocchi || []).map(function (b) { return b.titolo + ' ' + b.descrizione; })).join(' ').toLowerCase();
       return hay.indexOf(q) >= 0;
     });
-    var head = '<div class="top"><h1>Allenamenti</h1><div class="sub">U15 Bulldogs · ' + all.length + ' in archivio</div>' +
+    var head = '<div class="top"><h1>' + (window.LOGO_BULLDOGS ? '<img class="brand-logo" src="' + window.LOGO_BULLDOGS + '" alt="">' : '') + 'Allenamenti</h1><div class="sub">U15 Bulldogs · ' + all.length + ' in archivio</div>' +
       (all.length ? '<div class="search"><input type="search" id="q" placeholder="Cerca esercizio o argomento" value="' + esc(ui.q) + '">' +
       '<select id="mese" aria-label="Mese"><option value="">Tutti i mesi</option>' +
       months.map(function (k) { return '<option value="' + k + '"' + (ui.mese === k ? ' selected' : '') + '>' + esc(monthLabel(k)) + '</option>'; }).join('') +
@@ -327,7 +370,7 @@
     var st = done().filter(function (t) { return t.date && season(t.date) === season(td); });
     var mins = st.reduce(function (a, t) { return a + (durata(t) || 0); }, 0);
     var h = '<div class="hero"><div class="hero-top"><div><div class="k">Stagione ' + esc(season(td)) + '</div><div class="hero-n">' + st.length + ' <small>allenamenti · ' + String(Math.round(mins / 6) / 10).replace('.', ',') + 'h</small></div></div>' +
-      '<svg class="hero-ball" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="20"/><path d="M24 4v40M4 24h40M10 10c8 8 8 20 0 28M38 10c-8 8-8 20 0 28"/></svg></div>';
+      (window.LOGO_BULLDOGS ? '<img class="hero-logo" src="' + window.LOGO_BULLDOGS + '" alt="Bulldogs">' : '') + '</div>';
     var rows = [];
     var lastT = done().filter(function (t) { return t.date; }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (a.modificato || '') < (b.modificato || '') ? 1 : -1; })[0];
     if (lastT && lastT !== todayT) rows.push(['Ultimo', fmtShort(lastT.date) + ' · ' + (lastT.titolo || 'Allenamento'), 'open', lastT.id]);
@@ -337,7 +380,7 @@
     if (nt !== td) rows.push(['Prossimo', fmtLong(nt) + (planned ? '' : ' · da preparare'), 'newon', nt]);
     if (g) rows.push(['Partita', fmtShort(g.data) + (g.ora ? ' ' + g.ora : '') + ' · ' + gameLabel(g), '', '']);
     h += rows.map(function (r) {
-      return '<button class="hero-row"' + (r[2] ? ' data-act="' + r[2] + '" data-' + (r[2] === 'open' ? 'id' : 'd') + '="' + esc(r[3]) + '"' : ' disabled') + '><span class="k">' + r[0] + '</span><span class="hv">' + esc(r[1]) + '</span>' + (r[2] ? '<span class="chev">›</span>' : '') + '</button>';
+      return '<button class="hero-row' + (r[0] === 'Partita' ? ' game' : '') + '"' + (r[2] ? ' data-act="' + r[2] + '" data-' + (r[2] === 'open' ? 'id' : 'd') + '="' + esc(r[3]) + '"' : ' disabled') + '><span class="k">' + r[0] + '</span><span class="hv">' + esc(r[1]) + '</span>' + (r[2] ? '<span class="chev">›</span>' : '') + '</button>';
     }).join('');
     return h + '</div>';
   }
@@ -727,7 +770,7 @@
   VIEWS.altro = function () {
     var n = db.allenamenti.length;
     var ng = db.partite.length;
-    return '<div class="top"><h1>Dati</h1><div class="sub">Versione ' + esc(N.version()) + '</div></div>' +
+    return '<div class="top"><h1>Impostazioni</h1><div class="sub">Versione ' + esc(N.version()) + '</div></div>' +
       (ui.update ? '<button class="banner new" data-act="getupdate">Nuova versione v' + ui.update.n + ': tocca per scaricarla →</button>' : '') +
       '<div class="card menu"><h3>Aspetto</h3><div class="seg" role="radiogroup" aria-label="Tema">' +
         [['auto', 'Automatico'], ['chiaro', 'Chiaro'], ['scuro', 'Scuro']].map(function (o) {
@@ -948,6 +991,7 @@
       var t = byId(stack[stack.length - 1].params.id); var v = +el.dataset.v;
       t.voto = t.voto === v ? null : v; t.modificato = new Date().toISOString(); persist(); N.tick();
       Array.prototype.forEach.call(view.querySelectorAll('.rate .star'), function (s, i) { s.classList.toggle('on', i < (t.voto || 0)); s.classList.toggle('pop', i === v - 1 && !!t.voto); });
+      if (t.voto === 5) confetti();
     },
     drate: function (el) { var v = +el.dataset.v; draft.voto = draft.voto === v ? null : v; render(); N.tick(); },
     dup: function (el) {
@@ -1154,7 +1198,7 @@
     var root = document.documentElement;
     if (animate) { root.classList.add('fade'); setTimeout(function () { root.classList.remove('fade'); }, 350); }
     root.classList.toggle('dark', dark);
-    N.bars(dark ? '#0F1420' : '#F6F5F2', dark);
+    N.bars(dark ? '#0F1115' : '#F3F4F6', dark);
   }
   if (mq && mq.addEventListener) mq.addEventListener('change', function () { applyTheme(true); });
   applyTheme(false);
@@ -1162,4 +1206,10 @@
   stack = [{ name: 'lista', params: {} }];
   render();
   setTimeout(function () { syncGames(false); checkUpdate(false); }, 800);
+  // pallone che rimbalza all'apertura
+  (function () {
+    var sp = document.getElementById('splash'); if (!sp) return;
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(function () { sp.classList.add('out'); setTimeout(function () { sp.remove(); }, 400); }, reduce || !A ? 50 : 850);
+  })();
 })();
