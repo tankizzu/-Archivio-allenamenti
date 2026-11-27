@@ -23,6 +23,7 @@
     fetch: function (u, id) { A.fetchAsync(u, id); },
     openUrl: function (u) { A.openUrl(u); },
     tick: function () { try { A.tick(); } catch (e) {} },
+    saveImg: function (b64) { try { return A.writeImage(b64); } catch (e) { return ''; } },
     bars: function (c, dark) { try { A.setBars(c, dark); } catch (e) {} }
   } : {
     load: function () { try { return localStorage.getItem('archivio') || ''; } catch (e) { return ''; } },
@@ -60,6 +61,7 @@
     fetch: function (u, id) { fetch(u).then(function (r) { return r.ok ? r.text() : Promise.reject(); }).then(function (t) { window.onFetch(id, true, t); }, function () { window.onFetch(id, false, ''); }); },
     openUrl: function (u) { window.open(u); },
     tick: function () {},
+    saveImg: function (b64) { var k = Date.now() + '_d' + Math.random().toString(36).slice(2, 7) + '.jpg'; mem[k] = { b64: b64, url: 'data:image/jpeg;base64,' + b64 }; return k; },
     bars: function () {}
   };
   var waits = {};
@@ -144,8 +146,9 @@
         var same = e.uses.filter(function (u) { return u.id === t.id; })[0];
         if (same) {
           // stesso esercizio ripetuto nello stesso allenamento (es. con una variante): conta una volta
-          same.b = { titolo: same.b.titolo, minuti: (same.b.minuti || 0) + (b.minuti || 0), descrizione: same.b.descrizione || b.descrizione, varianti: (same.b.varianti || []).concat(b.varianti || []) };
+          same.b = { titolo: same.b.titolo, minuti: (same.b.minuti || 0) + (b.minuti || 0), descrizione: same.b.descrizione || b.descrizione, varianti: (same.b.varianti || []).concat(b.varianti || []), disegni: (same.b.disegni || []).concat(b.disegni || []) };
         } else e.uses.push({ id: t.id, date: t.date, b: b });
+        (b.disegni || []).forEach(function (dg) { if (dg && dg.g) (e.disegni = e.disegni || []).push(dg); });
         if (!isFuture(t) && t.date > e.last) e.last = t.date;
         if (b.descrizione && (!e.desc || b.descrizione.length > e.desc.length)) e.desc = b.descrizione;
       });
@@ -159,16 +162,26 @@
     });
   }
   /** Coppie di esercizi con nomi simili, da unire o tenere separati. */
+  function prepareDiagrams(all) {
+    var list = []; all.forEach(function (e) { (e.disegni || []).forEach(function (d) { list.push(d); }); });
+    Diagrams.prepare(list);
+  }
   function duplicates(all) {
+    prepareDiagrams(all);
     var no = {}; (db.esDistinti || []).forEach(function (x) { no[x] = 1; });
     var out = [];
     for (var i = 0; i < all.length; i++) for (var j = i + 1; j < all.length; j++) {
       var a = all[i], b = all[j], pair = [a.key, b.key].sort().join('|');
       if (no[pair]) continue;
       var sim = Parser.similarity(Parser.exerciseKey(a.name), Parser.exerciseKey(b.name));
-      if (sim >= 0.6) out.push({ a: a, b: b, sim: sim, pair: pair });
+      var draw = a.disegni && b.disegni ? Diagrams.best(a.disegni, b.disegni) : null;
+      // proposti se il nome si somiglia, oppure se il disegno è molto simile anche con nomi diversi
+      var comparable = !!draw;
+      // nomi un po' simili ma disegni chiaramente diversi: non li propongo
+      if (comparable && draw.s < 0.3 && sim < 0.8) continue;
+      if (sim >= 0.6 || (draw && draw.s >= 0.6)) out.push({ a: a, b: b, sim: sim, draw: draw, pair: pair, score: Math.max(sim, draw ? draw.s : 0) + (draw ? draw.s * .2 : 0) });
     }
-    return out.sort(function (x, y) { return y.sim - x.sim; });
+    return out.sort(function (x, y) { return y.score - x.score; });
   }
   function mergeExercises(fromKey, toKey, name) {
     if (fromKey === toKey) return;
@@ -216,21 +229,67 @@
       for (var p = 1; p <= doc.numPages; p++) pages.push(doc.getPage(p).then(function (pg) { return pg.getTextContent(); }));
       return Promise.all(pages).then(function (contents) {
         var out = '';
+        // carattere del titolo del documento = grassetto: serve per riconoscere i titoli degli esercizi
+        var boldFont = null;
+        contents.some(function (c) { return c.items.some(function (it) { if (it.str && it.str.trim()) { boldFont = it.fontName; return true; } return false; }); });
+        var BOLD = '\u0002';
         contents.forEach(function (c) {
-          var prevY = null, eol = true;
+          var line = '', allBold = true, prevY = null;
+          function flush() { if (line.trim()) out += (allBold && boldFont ? BOLD : '') + line + '\n'; line = ''; allBold = true; }
           c.items.forEach(function (it) {
             var y = it.transform ? it.transform[5] : null;
-            if (!eol && prevY !== null && y !== null && Math.abs(y - prevY) > 2) out += '\n';
-            out += it.str;
-            eol = !!it.hasEOL;
-            if (eol) out += '\n';
-            if (it.str) prevY = y;
+            if (prevY !== null && y !== null && Math.abs(y - prevY) > 2) flush();
+            if (it.str) {
+              if (line && !/\s$/.test(line) && !/^\s/.test(it.str)) line += ' ';
+              line += it.str;
+              if (it.str.trim() && it.fontName !== boldFont) allBold = false;
+              prevY = y;
+            }
+            if (it.hasEOL) flush();
           });
-          out += '\n';
+          flush();
         });
         return out;
       });
     });
+  }
+  function pdfDiagramsFor(stored, nBlocks) {
+    return openPdf(stored).then(function (doc) { return Diagrams.fromPdf(doc, nBlocks, N.saveImg); });
+  }
+  function trainingsToAnalyze() {
+    return db.allenamenti.filter(function (t) {
+      return !t.disegniFatti && (t.allegati || []).some(isPdf) && (t.blocchi || []).length && N.url((t.allegati.filter(isPdf)[0] || {}).stored);
+    });
+  }
+  /** Ritaglia i disegni dai PDF già importati e li collega agli esercizi della scaletta. */
+  function analyzeAll() {
+    var list = trainingsToAnalyze(); if (!list.length) return;
+    ui.analyzing = { done: 0, total: list.length }; render();
+    var chain = Promise.resolve(), found = 0;
+    list.forEach(function (t) {
+      chain = chain.then(function () {
+        var pdfs = t.allegati.filter(isPdf);
+        return pdfs.reduce(function (c, a) {
+          return c.then(function () {
+            return pdfText(a.stored).then(function (tx) {
+              var parsed = Parser.parsePdfText(tx).blocchi;
+              if (!parsed.length) return;
+              return pdfDiagramsFor(a.stored, parsed.length).then(function (per) {
+                per.forEach(function (list2, k) {
+                  if (!list2.length) return;
+                  // esercizio della scaletta con lo stesso nome; altrimenti stessa posizione
+                  var key = Parser.exerciseKey(parsed[k].titolo), target = null;
+                  t.blocchi.forEach(function (b) { if (!target && !(b.disegni || []).length && Parser.exerciseKey(b.titolo) === key) target = b; });
+                  if (!target && t.blocchi.length === parsed.length && !(t.blocchi[k].disegni || []).length) target = t.blocchi[k];
+                  if (target) { target.disegni = list2; found += list2.length; } else list2.forEach(function (dg) { N.del(dg.s); });
+                });
+              });
+            }, function () {});
+          });
+        }, Promise.resolve()).then(function () { t.disegniFatti = true; ui.analyzing.done++; persist(); if (stack[stack.length - 1].name === 'esercizi') render(); });
+      });
+    });
+    chain.then(function () { ui.analyzing = null; persist(); render(); toast(found ? found + ' disegni ritagliati e confrontati' : 'Nei PDF non ho trovato disegni'); });
   }
   function pdfThumb(stored, canvas) {
     openPdf(stored).then(function (doc) { return doc.getPage(1); }).then(function (pg) {
@@ -422,7 +481,8 @@
         return '<div class="sblock"><div class="time"><b>' + (b.minuti ? b.minuti + "'" : '') + '</b>' + esc(b.inizio || '') + '</div><div>' +
           (b.fase && b.fase !== b.titolo ? '<div class="fase">' + esc(b.fase) + '</div>' : '') +
           '<button class="bt linkish" data-act="exopen" data-k="' + esc(exKey(b.titolo)) + '">' + esc(b.titolo || '—') + '</button>' + (b.descrizione ? '<div class="text">' + esc(b.descrizione) + '</div>' : '') +
-          (b.varianti || []).map(function (v) { return '<div class="var">Variante: ' + esc(v) + '</div>'; }).join('') + '</div></div>';
+          (b.varianti || []).map(function (v) { return '<div class="var">Variante: ' + esc(v) + '</div>'; }).join('') +
+          ((b.disegni || []).length ? '<div class="bthumbs">' + b.disegni.map(function (dg) { return '<button data-act="view" data-s="' + esc(dg.s) + '"><img src="' + esc(N.url(dg.s)) + '" alt="Disegno" loading="lazy"></button>'; }).join('') + '</div>' : '') + '</div></div>';
       }).join('') + '</div>';
     }
     if (t.note) h += '<div class="card"><h3>Note</h3><div class="text">' + esc(t.note) + '</div></div>';
@@ -581,6 +641,13 @@
         }
         imp.what = 'Leggo i PDF…';
         return pdfText(f.stored).then(function (txt) { f.pdfText = txt; f.pdf = Parser.parsePdfText(txt); }, function () { f.pdf = null; })
+          .then(function () {
+            if (!f.pdf || !f.pdf.blocchi.length) return;
+            imp.what = 'Ritaglio i disegni…';
+            return pdfDiagramsFor(f.stored, f.pdf.blocchi.length).then(function (per) {
+              per.forEach(function (list, k) { if (list.length) f.pdf.blocchi[k].disegni = list; });
+            }, function () {});
+          })
           .then(function () { imp.pendingFiles.push(f); });
       }).then(function () { imp.done++; if (stack[stack.length - 1].name === 'importa') render(); });
     });
@@ -614,7 +681,7 @@
         x.t.argomenti.forEach(function (g) { if ((e.argomenti || []).indexOf(g) < 0) (e.argomenti = e.argomenti || []).push(g); });
         e.modificato = new Date().toISOString(); m++;
       } else {
-        var t = x.t; t.id = uid(); t.creato = t.modificato = new Date().toISOString(); db.allenamenti.push(t); n++;
+        var t = x.t; t.id = uid(); t.creato = t.modificato = new Date().toISOString(); if (t.allegati.some(isPdf)) t.disegniFatti = true; db.allenamenti.push(t); n++;
       }
     });
     imp.senzaData.forEach(function (x) {
@@ -643,11 +710,19 @@
     list.sort(ui.eord === 'last' ? function (a, b) { return (a.last || '9') < (b.last || '9') ? -1 : 1; } :
       ui.eord === 'az' ? function (a, b) { return a.name.localeCompare(b.name, 'it'); } :
       function (a, b) { return b.uses.length - a.uses.length || (a.last < b.last ? 1 : -1); });
+    var todo = trainingsToAnalyze();
+    if (!q && todo.length) h += '<div class="card menu"><h3>Disegni degli esercizi</h3><p>' + todo.length + (todo.length === 1 ? ' allenamento ha' : ' allenamenti hanno') + ' PDF con disegni non ancora analizzati. Li ritaglio e li confronto, così per i possibili doppioni vedi i disegni affiancati.</p>' +
+      (ui.analyzing ? '<div class="progress"><i style="width:' + Math.round(ui.analyzing.done / ui.analyzing.total * 100) + '%"></i></div><div class="hint">Analizzo ' + ui.analyzing.done + ' di ' + ui.analyzing.total + '…</div>' : '<button class="btn accent block" data-act="analyze">Analizza i disegni</button>') + '</div>';
     var dups = q ? [] : duplicates(all);
     if (dups.length) {
       h += '<div class="card dups"><div class="card-h"><h3>Forse sono lo stesso esercizio <span class="count">' + dups.length + '</span></h3></div>' +
         dups.slice(0, 5).map(function (d, i) {
-          return '<div class="dup"><div class="dup-n"><b>' + esc(d.a.name) + '</b> <span class="hint">' + d.a.uses.length + '×</span><br><b>' + esc(d.b.name) + '</b> <span class="hint">' + d.b.uses.length + '×</span></div>' +
+          var dr = d.draw, pct = dr ? Math.round(dr.s * 100) : null;
+          var pics = dr ? '<div class="dpair"><button class="dimg" data-act="view" data-s="' + esc(dr.a.s) + '"><img src="' + esc(N.url(dr.a.s)) + '" alt=""><span>' + esc(d.a.name) + '</span></button>' +
+            '<button class="dimg" data-act="view" data-s="' + esc(dr.b.s) + '"><img src="' + esc(N.url(dr.b.s)) + '" alt=""><span>' + esc(d.b.name) + '</span></button></div>' +
+            '<div class="dsim ' + (dr.s >= .8 ? 'hi' : dr.s >= .6 ? 'mid' : 'lo') + '"><i style="width:' + pct + '%"></i><span>' + esc(Diagrams.label(dr.s)) + ' · ' + pct + '%</span></div>' : '';
+          return '<div class="dup">' + pics + '<div class="dup-n"><b>' + esc(d.a.name) + '</b> <span class="hint">' + d.a.uses.length + '×</span><br><b>' + esc(d.b.name) + '</b> <span class="hint">' + d.b.uses.length + '×</span>' +
+            (dr ? '' : '<div class="hint">' + (d.a.disegni && d.b.disegni ? 'Disegni su campi diversi (intero e metà): non confrontabili' : 'Manca il disegno di almeno uno dei due') + '</div>') + '</div>' +
             '<div class="row"><button class="btn small" data-act="dupno" data-pair="' + esc(d.pair) + '">Sono diversi</button><button class="btn small primary" data-act="dupyes" data-i="' + i + '">Unisci</button></div></div>';
         }).join('') + (dups.length > 5 ? '<p class="hint">Unisci o scarta questi e ti propongo gli altri.</p>' : '') + '</div>';
       ui.dups = dups;
@@ -676,6 +751,11 @@
         return '<span class="chip static">' + esc(n) + ' <small>' + e.nomi[n] + '×</small>' + (sep ? '<button class="x" data-act="exsplit" data-k="' + esc(own) + '" aria-label="Separa">×</button>' : '') + '</span>';
       }).join('') + '</div>' +
       '<button class="btn block" style="margin-top:12px" data-act="exmerge" data-k="' + esc(e.key) + '">Unisci con un altro esercizio</button></div>';
+    if ((e.disegni || []).length) {
+      h += '<div class="card"><h3>Disegni</h3><div class="files">' + e.disegni.slice(0, 12).map(function (dg) {
+        return '<button class="file" data-act="view" data-s="' + esc(dg.s) + '"><div class="ph"><img src="' + esc(N.url(dg.s)) + '" alt="" loading="lazy"></div></button>';
+      }).join('') + '</div></div>';
+    }
     if (e.desc) h += '<div class="card"><h3>Descrizione</h3><div class="text">' + esc(e.desc) + '</div></div>';
     if (vars.length) h += '<div class="card"><h3>Varianti usate</h3>' + vars.map(function (v) { return '<div class="var">' + esc(v) + '</div>'; }).join('') + '</div>';
     h += '<div class="card"><h3>Negli allenamenti</h3>' + e.uses.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (u) {
@@ -1010,6 +1090,7 @@
     },
     ign: function (el) { db.ignorati = (db.ignorati || []).concat([el.dataset.d]); persist(); render(); toast('Nascosto'); },
     blib: function () { libSheet(); },
+    analyze: function () { analyzeAll(); },
     dupno: function (el) { db.esDistinti = (db.esDistinti || []).concat([el.dataset.pair]); persist(); render(); toast('Restano separati'); },
     dupyes: function (el) {
       var d = ui.dups[+el.dataset.i]; if (!d) return;
@@ -1122,6 +1203,7 @@
       var t = byId(el.dataset.id);
       confirmSheet('Eliminare l\'allenamento?', '«' + (t.titolo || 'Allenamento') + '» del ' + fmtShort(t.date) + ' sparisce dall\'archivio, insieme alle copie dei file salvate nell\'app. I file su Drive restano.', 'Elimina', function () {
         (t.allegati || []).forEach(function (a) { N.del(a.stored); });
+        (t.blocchi || []).forEach(function (b) { (b.disegni || []).forEach(function (dg) { N.del(dg.s); }); });
         db.allenamenti = db.allenamenti.filter(function (x) { return x.id !== t.id; });
         persist(); toast('Allenamento eliminato'); tab('lista');
       });

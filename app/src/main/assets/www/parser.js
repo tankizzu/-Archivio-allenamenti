@@ -58,6 +58,8 @@
   var MARKER = /(?:(\d{1,2})[ \t]+)?(\d{1,3})[ \t]*[′'’]\s*(\d{1,2}[:.]\d{2})\s*[–—-]\s*(\d{1,2}[:.]\d{2})/g;
   var FASI = ['Attivazione', 'Fine allenamento', 'Defaticamento', 'Riscaldamento', 'Partita'];
 
+  var BOLD = '\u0002';
+  function clean(l) { return String(l).split(BOLD).join(''); }
   function isFase(l) {
     return FASI.some(function (f) { return l.toLowerCase() === f.toLowerCase(); });
   }
@@ -76,18 +78,20 @@
   function parsePdfText(text) {
     var out = { title: '', date: null, luogo: '', inizio: '', fine: '', durata: null, categoria: '', blocchi: [] };
     if (!text) return out;
+    // le righe in grassetto arrivano dall'app con BOLD davanti (titoli degli esercizi)
     var lines = String(text).replace(/\r/g, '').split('\n')
-      .map(function (l) { return l.replace(/\s+/g, ' ').trim(); })
-      .filter(function (l) { return l && !/^©/.test(l) && !/ideato da/i.test(l); });
+      .map(function (l) { var b = l.indexOf(BOLD) >= 0; l = clean(l).replace(/\s+/g, ' ').trim(); return l && b ? BOLD + l : l; })
+      .filter(function (l) { var c = clean(l); return c && !/^©/.test(c) && !/ideato da/i.test(c); });
     var joined = lines.join('\n');
 
     for (var i = 0; i < lines.length; i++) {
-      if (!/^(data|luogo|orario|durata|categoria)\s*:/i.test(lines[i]) && !MARKER.test(lines[i])) { out.title = lines[i]; break; }
+      var cl = clean(lines[i]);
+      if (!/^(data|luogo|orario|durata|categoria)\s*:/i.test(cl) && !MARKER.test(cl)) { out.title = cl; break; }
       MARKER.lastIndex = 0;
     }
     MARKER.lastIndex = 0;
 
-    var head = joined.split(MARKER)[0] || joined;
+    var head = clean(joined).split(MARKER)[0] || clean(joined);
     MARKER.lastIndex = 0;
     var md = head.match(/Data\s*:\s*(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/i);
     if (md) {
@@ -119,23 +123,37 @@
       var nextCarry = '';
       if (k + 1 < marks.length) {
         var lastNl = body.lastIndexOf('\n');
-        var tail = body.slice(lastNl + 1).trim();
+        var tail = clean(body.slice(lastNl + 1)).trim();
         if (tail && lastNl >= 0) { nextCarry = tail; body = body.slice(0, lastNl); }
       }
-      var bl = body.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+      var bl = body.split('\n').map(function (l) { return l.trim(); }).filter(function (l) { return clean(l); });
       var fase = '';
       if (bl.length && bl[0] && body.charAt(0) !== '\n') {
         // resto della riga del marcatore: è una fase solo se è "Attivazione", "Fine allenamento"...
-        if (isFase(bl[0])) fase = bl.shift();
+        if (isFase(clean(bl[0]))) fase = clean(bl.shift());
       }
-      bl = bl.filter(function (l) { return !/^\d{1,2}$/.test(l); });
-      bl = joinWrapped(bl);
-      if (carry && bl.length) bl[0] = carry + ' ' + bl[0];
-      else if (carry) bl.unshift(carry);
-      carry = nextCarry;
-
-      var varianti = [], desc = [];
-      var titolo = bl.length ? bl.shift() : '';
+      var hasBold = bl.some(function (l) { return l.charAt(0) === BOLD && !/^(\d{1,2}\s*)+$/.test(clean(l)); });
+      var varianti = [], desc = [], titolo = '';
+      if (hasBold) {
+        // PDF letto dall'app: il titolo è la prima riga in grassetto, il resto è descrizione
+        var rest = [], inTitle = false;
+        bl.forEach(function (l) {
+          var c = clean(l), b = l.charAt(0) === BOLD;
+          if (/^(\d{1,2}\s*)+$/.test(c)) return;
+          if (!titolo && b) { titolo = c; inTitle = true; }
+          else if (inTitle && b) titolo += ' ' + c; // titolo andato a capo
+          else { inTitle = false; rest.push(c); }
+        });
+        bl = joinWrapped(rest);
+        carry = nextCarry;
+      } else {
+        bl = bl.map(clean).filter(function (l) { return !/^(\d{1,2}\s*)+$/.test(l); });
+        bl = joinWrapped(bl);
+        if (carry && bl.length) bl[0] = carry + ' ' + bl[0];
+        else if (carry) bl.unshift(carry);
+        carry = nextCarry;
+        titolo = bl.length ? bl.shift() : '';
+      }
       bl.forEach(function (l) {
         var v = l.match(/^VAR(?:IANTE)?\s*\d*\s*[-–—>:\s]*(.*)$/i);
         if (v) varianti.push(v[1].trim());
@@ -148,7 +166,7 @@
       }
       if (!titolo && fase) titolo = fase;
       // numeri dei disegni rimasti attaccati al titolo ("1 Mirror", "Close out 3")
-      titolo = titolo.replace(/^(\d{1,2}\s+)+(?=[A-Za-zÀ-ú])/, '').replace(/(\s+\d{1,2})+$/, '').trim();
+      if (!hasBold) titolo = titolo.replace(/^(\d{1,2}\s+)+(?=[A-Za-zÀ-ú])/, '').replace(/(\s+\d{1,2})+$/, '').trim();
       // "Esercizio – variabile: …" -> stesso esercizio, con la variante
       var mv = titolo.match(/^(.*?)\s*[–—-]\s*variabil[ei]\s*:?\s*(.*)$/i);
       if (mv && mv[1]) { titolo = mv[1].trim(); if (mv[2]) varianti.unshift(mv[2].trim()); }

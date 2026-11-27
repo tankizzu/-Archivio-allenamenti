@@ -76,6 +76,17 @@ public class Bridge {
         } catch (Exception e) { return ""; }
     }
 
+    /** Salva un'immagine (disegno ritagliato da un PDF) e restituisce il nome del file. */
+    @JavascriptInterface
+    public String writeImage(String b64) {
+        try {
+            byte[] data = Base64.decode(b64, Base64.DEFAULT);
+            String name = System.currentTimeMillis() + "_d" + (int) (Math.random() * 100000) + ".jpg";
+            try (FileOutputStream o = new FileOutputStream(new File(MainActivity.attachDir(activity), name))) { o.write(data); }
+            return name;
+        } catch (Exception e) { return ""; }
+    }
+
     @JavascriptInterface
     public String fileUrl(String stored) {
         File f = attach(stored);
