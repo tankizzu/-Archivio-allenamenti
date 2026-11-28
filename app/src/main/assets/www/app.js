@@ -25,6 +25,7 @@
     tick: function () { try { A.tick(); } catch (e) {} },
     saveImg: function (b64) { try { return A.writeImage(b64); } catch (e) { return ''; } },
     copy: function (t) { try { A.copyText(t); } catch (e) {} },
+    shareClaude: function (list, t) { try { A.shareToClaude(JSON.stringify(list), t); } catch (e) { N.copy(t); N.openClaude(); } },
     openClaude: function () { try { A.openClaude(); } catch (e) {} },
     bars: function (c, dark) { try { A.setBars(c, dark); } catch (e) {} }
   } : {
@@ -64,6 +65,7 @@
     openUrl: function (u) { window.open(u); },
     tick: function () {},
     copy: function (t) { try { navigator.clipboard.writeText(t); } catch (e) {} },
+    shareClaude: function (list, t) { try { navigator.clipboard.writeText(t); } catch (e) {} toast('Anteprima: ' + list.length + ' file da mandare a Claude'); },
     openClaude: function () { window.open('https://claude.ai/new'); },
     saveImg: function (b64) { var k = Date.now() + '_d' + Math.random().toString(36).slice(2, 7) + '.jpg'; mem[k] = { b64: b64, url: 'data:image/jpeg;base64,' + b64 }; return k; },
     bars: function () {}
@@ -545,7 +547,7 @@
       }).join('') + '</div></div>';
     }
     h += '<div class="card menu"><h3>Lettura con Claude</h3><p>' + (t.lettoClaude ? 'Scaletta e disegni letti da Claude. Puoi rifarlo quando vuoi.' : 'Claude legge il foglio (anche scritto a mano) e scrive esercizi, varianti e la lettura di ogni disegno.') + '</p>' +
-      '<div class="row"><button class="btn" data-act="askclaude" data-d="' + esc(t.date || '') + '">1 · Copia richiesta</button><button class="btn accent" data-act="pasteclaude">2 · Incolla risposta</button></div></div>';
+      '<div class="row"><button class="btn" data-act="sendclaude" data-id="' + t.id + '">1 · Invia a Claude</button><button class="btn accent" data-act="pasteclaude">2 · Incolla risposta</button></div></div>';
     h += '<div class="row" style="margin-top:4px"><button class="btn" data-act="dup" data-id="' + t.id + '">Duplica</button><button class="btn primary" data-act="edit" data-id="' + t.id + '">Modifica</button></div>' +
       '<button class="btn danger block" style="margin-top:8px;border:0;background:none" data-act="del" data-id="' + t.id + '">Elimina allenamento</button>';
     return h;
@@ -963,7 +965,8 @@
           return '<button role="radio" aria-checked="' + ((db.tema || 'auto') === o[0]) + '" class="' + ((db.tema || 'auto') === o[0] ? 'on' : '') + '" data-act="tema" data-v="' + o[0] + '">' + o[1] + '</button>';
         }).join('') + '</div><p class="hint" style="margin:8px 0 0">Automatico segue il tema del telefono.</p></div>' +
       '<div class="card menu"><h3>Lettura con Claude</h3><p>Per i fogli scritti a mano e i disegni: 1) copi la richiesta e si apre Claude, 2) alleghi le foto o i PDF di uno o più allenamenti e invii, 3) copi la risposta e la incolli qui. Gratis, col tuo abbonamento.</p>' +
-        '<button class="btn block" data-act="askclaude">1 · Copia richiesta e apri Claude</button><button class="btn accent block" data-act="pasteclaude">2 · Incolla la risposta di Claude</button></div>' +
+        claudeBatches() +
+        '<button class="btn block" data-act="askclaude">Copia solo la richiesta e apri Claude</button><button class="btn accent block" data-act="pasteclaude">Incolla la risposta di Claude</button></div>' +
       '<div class="card menu"><h3>Rosa</h3><p>' + (activePlayers().length ? activePlayers().length + ' ragazzi. Servono per segnare le presenze.' : 'Aggiungi i ragazzi per segnare le presenze a ogni allenamento.') + '</p><button class="btn block" data-act="rosa">' + (db.rosa.length ? 'Modifica la rosa' : 'Prepara la rosa') + '</button></div>' +
       '<div class="card menu"><h3>Partite</h3><p>' + (ng ? ng + ' partite Under 15 prese da Calendari Basket' + (db.partiteAgg ? ', aggiornate ' + esc(fmtShort(db.partiteAgg.slice(0, 10))) : '') + '. Nei giorni di partita l\'allenamento non conta come mancante.' : 'Prendo le partite Under 15 da Calendari Basket (serve internet).') + '</p><button class="btn block" data-act="syncgames">Aggiorna partite</button></div>' +
       '<div class="card menu"><h3>Importa</h3><p>PDF e foto dalla cartella di Drive. Puoi rifarlo quando vuoi: i file già presenti vengono saltati.</p><button class="btn accent block" data-act="import">Importa file</button></div>' +
@@ -1152,6 +1155,30 @@
     processPicked(list);
   };
 
+  /* ---------- invio a Claude ---------- */
+  var BATCH = 4;
+  /** Allenamenti con foto o PDF non ancora letti da Claude, dal più vecchio. */
+  function toRead() {
+    return db.allenamenti.filter(function (t) { return !t.lettoClaude && (t.allegati || []).length; })
+      .sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  }
+  function claudeBatches() {
+    var list = toRead(); if (!list.length) return '<p class="hint">Tutti gli allenamenti con foto o PDF sono già stati letti.</p>';
+    var groups = [];
+    for (var i = 0; i < list.length; i += BATCH) groups.push(list.slice(i, i + BATCH));
+    return '<p><b>' + list.length + (list.length === 1 ? ' allenamento da leggere' : ' allenamenti da leggere') + '</b>, a gruppi di ' + BATCH + '. Per ogni gruppo: invia, poi incolla la risposta.</p>' +
+      groups.map(function (g, k) {
+        return '<button class="btn block" data-act="sendbatch" data-ids="' + g.map(function (t) { return t.id; }).join(',') + '">Invia gruppo ' + (k + 1) + ' · ' + esc(fmtShort(g[0].date)) + (g.length > 1 ? ' – ' + esc(fmtShort(g[g.length - 1].date)) : '') + '</button>';
+      }).join('');
+  }
+  function sendTrainings(ts) {
+    var files = [], names = [];
+    ts.forEach(function (t) { (t.allegati || []).forEach(function (a) { files.push(a.stored); names.push(a.name + ' (allenamento del ' + t.date + ')'); }); });
+    var text = ClaudeBridge.promptFor(ts.map(function (t) { return t.date; })) + '\n\nFile allegati:\n- ' + names.join('\n- ');
+    N.shareClaude(files, text);
+    toast('Si apre Claude con i file: invia, poi copia la risposta');
+  }
+
   /* ---------- risposta di Claude ---------- */
   function pasteSheet() {
     var s = document.getElementById('sheet');
@@ -1274,6 +1301,8 @@
       setTimeout(N.openClaude, 900);
     },
     pasteclaude: function () { pasteSheet(); },
+    sendclaude: function (el) { var t = byId(el.dataset.id); if (t) sendTrainings([t]); },
+    sendbatch: function (el) { sendTrainings(el.dataset.ids.split(',').map(byId).filter(Boolean)); },
     ecat: function (el) { ui.ecat = el.dataset.c || ''; render(); N.tick(); },
     eba: function () { ui.eba = !ui.eba; render(); N.tick(); },
     excat: function (el) {

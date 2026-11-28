@@ -126,6 +126,49 @@ public class Bridge {
         });
     }
 
+    /** Manda a Claude i file importati (foto, PDF) insieme alla richiesta già scritta. */
+    @JavascriptInterface
+    public void shareToClaude(String storedJson, String text) {
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(storedJson);
+            final java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();
+            String mime = null;
+            for (int k = 0; k < arr.length(); k++) {
+                String st = arr.getString(k);
+                if (attach(st) == null) continue;
+                uris.add(Uri.parse("content://" + AttachProvider.AUTH + "/" + Uri.encode(st)));
+                String m = AttachProvider.mimeOf(st);
+                mime = mime == null ? m : (mime.equals(m) ? mime : "*/*");
+            }
+            copyText(text);
+            final Intent i;
+            if (uris.isEmpty()) {
+                i = new Intent(Intent.ACTION_SEND).setType("text/plain");
+            } else if (uris.size() == 1) {
+                i = new Intent(Intent.ACTION_SEND).setType(mime);
+                i.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+            } else {
+                i = new Intent(Intent.ACTION_SEND_MULTIPLE).setType(mime);
+                i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            }
+            i.putExtra(Intent.EXTRA_TEXT, text);
+            if (!uris.isEmpty()) {
+                android.content.ClipData cd = android.content.ClipData.newRawUri("", uris.get(0));
+                for (int k = 1; k < uris.size(); k++) cd.addItem(new android.content.ClipData.Item(uris.get(k)));
+                i.setClipData(cd);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+            final Intent direct = new Intent(i).setPackage("com.anthropic.claude");
+            activity.runOnUiThread(() -> {
+                try { activity.startActivity(direct); }
+                catch (Exception e) {
+                    try { activity.startActivity(Intent.createChooser(i, "Invia a Claude")); }
+                    catch (Exception e2) { toast("Non riesco a inviare i file"); }
+                }
+            });
+        } catch (Exception e) { toast("Non riesco a inviare i file"); }
+    }
+
     @JavascriptInterface
     public void openClaude() {
         activity.runOnUiThread(() -> {
