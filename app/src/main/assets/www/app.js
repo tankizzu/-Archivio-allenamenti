@@ -24,6 +24,8 @@
     openUrl: function (u) { A.openUrl(u); },
     tick: function () { try { A.tick(); } catch (e) {} },
     saveImg: function (b64) { try { return A.writeImage(b64); } catch (e) { return ''; } },
+    copy: function (t) { try { A.copyText(t); } catch (e) {} },
+    openClaude: function () { try { A.openClaude(); } catch (e) {} },
     bars: function (c, dark) { try { A.setBars(c, dark); } catch (e) {} }
   } : {
     load: function () { try { return localStorage.getItem('archivio') || ''; } catch (e) { return ''; } },
@@ -61,6 +63,8 @@
     fetch: function (u, id) { fetch(u).then(function (r) { return r.ok ? r.text() : Promise.reject(); }).then(function (t) { window.onFetch(id, true, t); }, function () { window.onFetch(id, false, ''); }); },
     openUrl: function (u) { window.open(u); },
     tick: function () {},
+    copy: function (t) { try { navigator.clipboard.writeText(t); } catch (e) {} },
+    openClaude: function () { window.open('https://claude.ai/new'); },
     saveImg: function (b64) { var k = Date.now() + '_d' + Math.random().toString(36).slice(2, 7) + '.jpg'; mem[k] = { b64: b64, url: 'data:image/jpeg;base64,' + b64 }; return k; },
     bars: function () {}
   };
@@ -526,7 +530,7 @@
           '<button class="bt linkish" data-act="exopen" data-k="' + esc(exKey(b.titolo)) + '">' + esc(b.titolo || '—') + '</button>' + (b.descrizione ? '<div class="text">' + esc(b.descrizione) + '</div>' : '') +
           (b.varianti || []).map(function (v) { return '<div class="var">Variante: ' + esc(v) + '</div>'; }).join('') +
           ((b.disegni || []).length ? '<div class="bthumbs">' + b.disegni.map(function (dg) { return '<button data-act="view" data-s="' + esc(dg.s) + '"><img src="' + esc(N.url(dg.s)) + '" alt="Disegno" loading="lazy"></button>'; }).join('') + '</div>' +
-            readingHtml(b.disegni) : '') + '</div></div>';
+            readingHtml(b.disegni) : '') + (b.lettura ? '<details class="lettura"><summary>Lettura del disegno</summary><div class="text">' + esc(b.lettura) + '</div><div class="hint">Letta da Claude.</div></details>' : '') + '</div></div>';
       }).join('') + '</div>';
     }
     if (t.note) h += '<div class="card"><h3>Note</h3><div class="text">' + esc(t.note) + '</div></div>';
@@ -540,6 +544,8 @@
         return '<button class="file" data-act="view" data-s="' + esc(f.stored) + '"><div class="ph">' + ph + '</div><div class="fn">' + (f.attivazione ? 'Attivazione · ' : '') + esc(f.name) + '</div></button>';
       }).join('') + '</div></div>';
     }
+    h += '<div class="card menu"><h3>Lettura con Claude</h3><p>' + (t.lettoClaude ? 'Scaletta e disegni letti da Claude. Puoi rifarlo quando vuoi.' : 'Claude legge il foglio (anche scritto a mano) e scrive esercizi, varianti e la lettura di ogni disegno.') + '</p>' +
+      '<div class="row"><button class="btn" data-act="askclaude" data-d="' + esc(t.date || '') + '">1 · Copia richiesta</button><button class="btn accent" data-act="pasteclaude">2 · Incolla risposta</button></div></div>';
     h += '<div class="row" style="margin-top:4px"><button class="btn" data-act="dup" data-id="' + t.id + '">Duplica</button><button class="btn primary" data-act="edit" data-id="' + t.id + '">Modifica</button></div>' +
       '<button class="btn danger block" style="margin-top:8px;border:0;background:none" data-act="del" data-id="' + t.id + '">Elimina allenamento</button>';
     return h;
@@ -837,9 +843,10 @@
       }).join('') + '</div></div>';
     }
     var lt = (e.disegni || []).filter(function (dg) { return dg.l; });
+    e.uses.forEach(function (u) { if (u.b.lettura) lt.push({ l: u.b.lettura, s: null, d: u.date }); });
     if (lt.length) {
       h += '<div class="card"><h3>Lettura ' + (lt.length > 1 ? 'dei disegni' : 'del disegno') + '</h3>' + lt.slice(0, 6).map(function (dg, i) {
-        return '<div class="lrow"><button class="lthumb" data-act="view" data-s="' + esc(dg.s) + '"><img src="' + esc(N.url(dg.s)) + '" alt=""></button><div class="text">' + esc(dg.l) + '</div></div>';
+        return '<div class="lrow">' + (dg.s ? '<button class="lthumb" data-act="view" data-s="' + esc(dg.s) + '"><img src="' + esc(N.url(dg.s)) + '" alt=""></button>' : '') + '<div class="text">' + (dg.d ? '<b>' + esc(fmtShort(dg.d)) + '</b> · ' : '') + esc(dg.l) + '</div></div>';
       }).join('') + '<div class="hint">Letta in automatico: giocatori, palla, coni e coach sono affidabili; le frecce lette con poca sicurezza vengono solo contate.</div></div>';
     }
     if (e.desc) h += '<div class="card"><h3>Descrizione</h3><div class="text">' + esc(e.desc) + '</div></div>';
@@ -955,6 +962,8 @@
         [['auto', 'Automatico'], ['chiaro', 'Chiaro'], ['scuro', 'Scuro']].map(function (o) {
           return '<button role="radio" aria-checked="' + ((db.tema || 'auto') === o[0]) + '" class="' + ((db.tema || 'auto') === o[0] ? 'on' : '') + '" data-act="tema" data-v="' + o[0] + '">' + o[1] + '</button>';
         }).join('') + '</div><p class="hint" style="margin:8px 0 0">Automatico segue il tema del telefono.</p></div>' +
+      '<div class="card menu"><h3>Lettura con Claude</h3><p>Per i fogli scritti a mano e i disegni: 1) copi la richiesta e si apre Claude, 2) alleghi le foto o i PDF di uno o più allenamenti e invii, 3) copi la risposta e la incolli qui. Gratis, col tuo abbonamento.</p>' +
+        '<button class="btn block" data-act="askclaude">1 · Copia richiesta e apri Claude</button><button class="btn accent block" data-act="pasteclaude">2 · Incolla la risposta di Claude</button></div>' +
       '<div class="card menu"><h3>Rosa</h3><p>' + (activePlayers().length ? activePlayers().length + ' ragazzi. Servono per segnare le presenze.' : 'Aggiungi i ragazzi per segnare le presenze a ogni allenamento.') + '</p><button class="btn block" data-act="rosa">' + (db.rosa.length ? 'Modifica la rosa' : 'Prepara la rosa') + '</button></div>' +
       '<div class="card menu"><h3>Partite</h3><p>' + (ng ? ng + ' partite Under 15 prese da Calendari Basket' + (db.partiteAgg ? ', aggiornate ' + esc(fmtShort(db.partiteAgg.slice(0, 10))) : '') + '. Nei giorni di partita l\'allenamento non conta come mancante.' : 'Prendo le partite Under 15 da Calendari Basket (serve internet).') + '</p><button class="btn block" data-act="syncgames">Aggiorna partite</button></div>' +
       '<div class="card menu"><h3>Importa</h3><p>PDF e foto dalla cartella di Drive. Puoi rifarlo quando vuoi: i file già presenti vengono saltati.</p><button class="btn accent block" data-act="import">Importa file</button></div>' +
@@ -1143,6 +1152,73 @@
     processPicked(list);
   };
 
+  /* ---------- risposta di Claude ---------- */
+  function pasteSheet() {
+    var s = document.getElementById('sheet');
+    s.innerHTML = '<div class="panel tall"><h3>Incolla la risposta di Claude</h3><p>Tieni premuto qui sotto e scegli Incolla.</p>' +
+      '<textarea id="cl-txt" class="exnote" style="min-height:160px;flex:1" placeholder="```json {&quot;formato&quot;:&quot;lettura-allenamenti&quot;…"></textarea>' +
+      '<div class="row" style="margin-top:10px"><button class="btn" data-s="no">Annulla</button><button class="btn accent" data-s="ok">Leggi</button></div></div>';
+    s.hidden = false;
+    s.onclick = function (ev) {
+      var b = ev.target.closest('[data-s]');
+      if (ev.target === s || (b && b.dataset.s === 'no')) { s.hidden = true; return; }
+      if (!b) return;
+      var list;
+      try { list = ClaudeBridge.parse(document.getElementById('cl-txt').value); }
+      catch (e) { toast('Non trovo la risposta di Claude: copia tutto il blocco json'); return; }
+      reviewClaude(list);
+    };
+  }
+  function reviewClaude(list) {
+    var s = document.getElementById('sheet');
+    list.forEach(function (x) { x.existing = x.date ? db.allenamenti.filter(function (t) { return t.date === x.date; })[0] : null; x.sel = !!x.date; });
+    s.innerHTML = '<div class="panel tall"><h3>' + list.length + (list.length === 1 ? ' allenamento letto' : ' allenamenti letti') + '</h3><div class="lib">' + list.map(function (x, i) {
+      return '<label class="imp"><input type="checkbox" data-ci="' + i + '"' + (x.sel ? ' checked' : '') + (x.date ? '' : ' disabled') + '><div class="main"><div><b>' + esc(x.date ? fmtShort(x.date) : 'senza data') + '</b> · ' + esc(x.titolo || 'Allenamento') +
+        (x.existing ? '<span class="badge merge">aggiorna</span>' : '<span class="badge">nuovo</span>') + '</div><div class="hint">' + x.blocchi.length + ' esercizi' + (x.blocchi.filter(function (b) { return b.lettura; }).length ? ', ' + x.blocchi.filter(function (b) { return b.lettura; }).length + ' disegni letti' : '') + '</div></div></label>';
+    }).join('') + '</div><div class="row" style="margin-top:10px"><button class="btn" data-s="no">Annulla</button><button class="btn accent" data-s="ok">Importa</button></div></div>';
+    s.onchange = function (ev) { var el = ev.target; if (el.dataset.ci != null) list[+el.dataset.ci].sel = el.checked; };
+    s.onclick = function (ev) {
+      var b = ev.target.closest('[data-s]');
+      if (ev.target === s || (b && b.dataset.s === 'no')) { s.hidden = true; s.onchange = null; return; }
+      if (!b) return;
+      var n = 0, u = 0;
+      list.forEach(function (x) {
+        if (!x.sel || !x.date) return;
+        var t = x.existing;
+        if (!t) {
+          var def = Parser.weekdayDefaults(x.date) || {};
+          t = { id: uid(), date: x.date, titolo: x.titolo || 'Allenamento', squadra: 'U15 Bulldogs', luogo: def.luogo || '', inizio: def.inizio || '', fine: def.fine || '',
+            durata: x.durata || Parser.minutesBetween(def.inizio, def.fine), atleti: x.atleti, obiettivo: x.obiettivo, note: '', blocchi: [], argomenti: Parser.tagsFromTitle(x.titolo), allegati: [], fonte: 'claude', creato: new Date().toISOString() };
+          db.allenamenti.push(t); n++;
+        } else u++;
+        mergeClaude(t, x);
+      });
+      persist(); s.hidden = true; s.onchange = null;
+      toast([n ? n + (n === 1 ? ' nuovo' : ' nuovi') : '', u ? u + (u === 1 ? ' aggiornato' : ' aggiornati') : ''].filter(Boolean).join(', ') || 'Niente importato');
+      render();
+    };
+  }
+  /** Unisce la lettura di Claude a un allenamento: non cancella i disegni ritagliati dai PDF. */
+  function mergeClaude(t, x) {
+    if (!t.titolo || t.titolo === 'Allenamento') t.titolo = x.titolo || t.titolo;
+    if (!t.durata && x.durata) t.durata = x.durata;
+    if (!t.atleti && x.atleti) t.atleti = x.atleti;
+    if (!t.obiettivo && x.obiettivo) t.obiettivo = x.obiettivo;
+    var hasPdfBlocks = (t.blocchi || []).some(function (b) { return (b.disegni || []).length; });
+    if (hasPdfBlocks) {
+      // tengo la scaletta letta dal PDF e aggiungo le letture dei disegni agli esercizi con lo stesso nome
+      x.blocchi.forEach(function (nb) {
+        var k = Parser.exerciseKey(nb.titolo);
+        var b = t.blocchi.filter(function (ob) { return Parser.exerciseKey(ob.titolo) === k && !ob.lettura; })[0];
+        if (b && nb.lettura) b.lettura = nb.lettura;
+      });
+    } else {
+      t.blocchi = x.blocchi.map(function (b) { delete b.n; return b; });
+    }
+    if ((x.titolo || '') && !(t.argomenti || []).length) t.argomenti = Parser.tagsFromTitle(x.titolo);
+    t.lettoClaude = true; delete t.daControllare; t.modificato = new Date().toISOString();
+  }
+
   /** Chiede quale nome tenere dopo un'unione. */
   function chooseName(names, cb) {
     var s = document.getElementById('sheet');
@@ -1192,6 +1268,12 @@
     ign: function (el) { db.ignorati = (db.ignorati || []).concat([el.dataset.d]); persist(); render(); toast('Nascosto'); },
     blib: function () { libSheet(); },
     analyze: function () { analyzeAll(); },
+    askclaude: function (el) {
+      N.copy(ClaudeBridge.promptFor(el.dataset.d ? [el.dataset.d] : []));
+      toast('Richiesta copiata: in Claude allega il foglio, incolla e invia');
+      setTimeout(N.openClaude, 900);
+    },
+    pasteclaude: function () { pasteSheet(); },
     ecat: function (el) { ui.ecat = el.dataset.c || ''; render(); N.tick(); },
     eba: function () { ui.eba = !ui.eba; render(); N.tick(); },
     excat: function (el) {

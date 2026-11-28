@@ -119,6 +119,23 @@ public class Bridge {
     }
 
     @JavascriptInterface
+    public void copyText(String text) {
+        activity.runOnUiThread(() -> {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("Archivio Allenamenti", text));
+        });
+    }
+
+    @JavascriptInterface
+    public void openClaude() {
+        activity.runOnUiThread(() -> {
+            Intent i = activity.getPackageManager().getLaunchIntentForPackage("com.anthropic.claude");
+            if (i == null) i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://claude.ai/new"));
+            try { activity.startActivity(i); } catch (Exception e) { toast("Non riesco ad aprire Claude"); }
+        });
+    }
+
+    @JavascriptInterface
     public void toast(String msg) {
         activity.runOnUiThread(() -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show());
     }
