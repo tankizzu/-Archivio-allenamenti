@@ -24,8 +24,44 @@ var ClaudeBridge = (function () {
     '   "esercizi":[{"n":1,"minuti":10,"titolo":"...","descrizione":"...","varianti":["..."],"disegno":"lettura del disegno"}]}',
     ']}',
     '```',
-    'La data la trovi sul foglio o nel nome del file (AAAAMMGG). Un oggetto per ogni allenamento; l\'attivazione è il primo esercizio (n: 0). Se un dato manca lascialo vuoto.'
+    'La data la trovi sul foglio o nel nome del file (AAAAMMGG). Un oggetto per ogni allenamento; l\'attivazione è il primo esercizio (n: 0). Se un dato manca lascialo vuoto.',
+    '',
+    'Solo per i fogli a mano: in ogni esercizio aggiungi "riquadri", la lista dei campi del foglio dove c\'è il suo disegno, così l\'app ritaglia il disegno dalla foto. Codici dei campi:',
+    '- colonna destra con 6 campi piccoli (metà campo): D1 in alto … D6 in basso',
+    '- colonna destra con 2 campi lunghi (campo intero): A1 in alto, A2 sotto',
+    '- riga in basso con 4 campi interi: B1 a sinistra … B4 a destra',
+    '- per metà di un campo intero aggiungi a (metà alta) o b (metà bassa): A1a, B3b…',
+    'Se l\'allenamento ha più foto (es. attivazione e scheda), aggiungi "foto" con una parola del nome del file, es. "foto":"attivazione".',
+    'Esempio: {"n":2,"titolo":"...","riquadri":["D2","D3"]}'
   ].join('\n');
+
+  /* campi del modello del foglio a mano, in percentuale della pagina: [sinistra, alto, destra, basso] */
+  var X = { B1: [5.6, 26.6], B2: [28.2, 49.3], B3: [50.9, 71.9], B4: [73.4, 94.4] };
+  var SLOTS = {
+    D1: [73.4, 8.6, 94.4, 22.6], D2: [73.4, 23.2, 94.4, 37.2], D3: [73.4, 37.8, 94.4, 51.8],
+    D4: [73.4, 52.5, 94.4, 66.4], D5: [73.4, 67.1, 94.4, 81.0], D6: [73.4, 81.7, 94.4, 95.6],
+    A1: [73.4, 8.6, 94.4, 37.2], A2: [73.4, 37.8, 94.4, 66.4]
+  };
+  Object.keys(X).forEach(function (k) { SLOTS[k] = [X[k][0], 67.1, X[k][1], 95.6]; });
+  /** Riquadro in percentuale (x, y, w, h) da un codice ("B3a") o da {x,y,w,h}; null se non valido. */
+  function box(r) {
+    if (r && typeof r === 'object' && !Array.isArray(r)) {
+      if (r.campo) return box(String(r.campo));
+      var o = { x: +r.x, y: +r.y, w: +r.w, h: +r.h };
+      if ([o.x, o.y, o.w, o.h].some(isNaN) || o.w <= 0 || o.h <= 0) return null;
+      if (o.x + o.w <= 1.01 && o.y + o.h <= 1.01) { o.x *= 100; o.y *= 100; o.w *= 100; o.h *= 100; }
+      return o;
+    }
+    var m = /^\s*([ABD]\d)\s*([ab])?\s*$/i.exec(String(r || ''));
+    if (!m) return null;
+    var s = SLOTS[m[1].toUpperCase()]; if (!s) return null;
+    var y0 = s[1], y1 = s[3];
+    if (m[2] && m[1][0].toUpperCase() !== 'D') { var mid = (y0 + y1) / 2; if (m[2].toLowerCase() === 'a') y1 = mid; else y0 = mid; }
+    // un po' di margine: giocatori e numeri disegnati appena fuori dal campo
+    var p = 1.5, x0 = Math.max(0, s[0] - p), x1 = Math.min(100, s[2] + p);
+    y0 = Math.max(0, y0 - p); y1 = Math.min(100, y1 + p);
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
 
   function promptFor(dates) {
     if (!dates || !dates.length) return PROMPT;
@@ -50,18 +86,24 @@ var ClaudeBridge = (function () {
         durata: +x.durata || null,
         atleti: x.atleti ? String(x.atleti) : '',
         obiettivo: String(x.obiettivo || '').trim(),
+        solo: String(o.solo || x.solo || '').toLowerCase() === 'disegni',
         blocchi: (x.esercizi || []).map(function (e) {
           var t2 = String(e.titolo || '').trim();
           return {
             n: e.n != null ? +e.n : null, minuti: +e.minuti || null, fase: /^attivazione/i.test(t2) || e.n === 0 ? 'Attivazione' : '',
             titolo: t2, descrizione: String(e.descrizione || '').trim(),
             varianti: (e.varianti || []).map(String).filter(Boolean),
-            lettura: String(e.disegno || '').trim()
+            lettura: String(e.disegno || '').trim(),
+            riquadri: (Array.isArray(e.riquadri) ? e.riquadri : e.riquadri ? [e.riquadri] : []).map(function (r) {
+              var b = box(r); if (!b) return null;
+              b.foto = String((r && r.foto) || e.foto || x.foto || '');
+              return b;
+            }).filter(Boolean)
           };
         })
       };
     });
   }
 
-  return { PROMPT: PROMPT, promptFor: promptFor, parse: parse };
+  return { PROMPT: PROMPT, promptFor: promptFor, parse: parse, box: box };
 })();

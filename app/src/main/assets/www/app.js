@@ -190,7 +190,7 @@
   }
   function exCat(e) { return (db.esCat || {})[e.key] || autoCat(e); }
   /** Esercizio preso dai PDF fatti al PC (Basket Archive): ha i disegni o viene da un PDF. */
-  function fromBA(e) { return !!(e.disegni && e.disegni.length) || e.uses.some(function (u) { var t = byId(u.id); return t && t.fonte === 'pdf'; }); }
+  function fromBA(e) { return (e.disegni || []).some(function (dg) { return dg.f !== 'foto'; }) || e.uses.some(function (u) { var t = byId(u.id); return t && t.fonte === 'pdf'; }); }
   function usualMin(e) {
     var m = e.uses.map(function (u) { return u.b.minuti || 0; }).filter(Boolean).sort(function (a, b) { return a - b; });
     return m.length ? m[Math.floor(m.length / 2)] : null;
@@ -845,7 +845,11 @@
       }).join('') + '</div></div>';
     }
     var lt = (e.disegni || []).filter(function (dg) { return dg.l; });
-    e.uses.forEach(function (u) { if (u.b.lettura) lt.push({ l: u.b.lettura, s: null, d: u.date }); });
+    e.uses.forEach(function (u) {
+      if (!u.b.lettura) return;
+      var ph = (u.b.disegni || []).filter(function (dg) { return dg.f === 'foto'; })[0];
+      lt.push({ l: u.b.lettura, s: ph ? ph.s : null, d: u.date });
+    });
     if (lt.length) {
       h += '<div class="card"><h3>Lettura ' + (lt.length > 1 ? 'dei disegni' : 'del disegno') + '</h3>' + lt.slice(0, 6).map(function (dg, i) {
         return '<div class="lrow">' + (dg.s ? '<button class="lthumb" data-act="view" data-s="' + esc(dg.s) + '"><img src="' + esc(N.url(dg.s)) + '" alt=""></button>' : '') + '<div class="text">' + (dg.d ? '<b>' + esc(fmtShort(dg.d)) + '</b> · ' : '') + esc(dg.l) + '</div></div>';
@@ -1198,19 +1202,22 @@
   }
   function reviewClaude(list) {
     var s = document.getElementById('sheet');
-    list.forEach(function (x) { x.existing = x.date ? db.allenamenti.filter(function (t) { return t.date === x.date; })[0] : null; x.sel = !!x.date; });
+    list.forEach(function (x) { x.existing = x.date ? db.allenamenti.filter(function (t) { return t.date === x.date; })[0] : null; x.sel = !!x.date && (!x.solo || !!x.existing); });
     s.innerHTML = '<div class="panel tall"><h3>' + list.length + (list.length === 1 ? ' allenamento letto' : ' allenamenti letti') + '</h3><div class="lib">' + list.map(function (x, i) {
-      return '<label class="imp"><input type="checkbox" data-ci="' + i + '"' + (x.sel ? ' checked' : '') + (x.date ? '' : ' disabled') + '><div class="main"><div><b>' + esc(x.date ? fmtShort(x.date) : 'senza data') + '</b> · ' + esc(x.titolo || 'Allenamento') +
-        (x.existing ? '<span class="badge merge">aggiorna</span>' : '<span class="badge">nuovo</span>') + '</div><div class="hint">' + x.blocchi.length + ' esercizi' + (x.blocchi.filter(function (b) { return b.lettura; }).length ? ', ' + x.blocchi.filter(function (b) { return b.lettura; }).length + ' disegni letti' : '') + '</div></div></label>';
+      var nr = x.blocchi.reduce(function (a, b) { return a + (b.riquadri || []).length; }, 0), ok = x.date && (!x.solo || x.existing);
+      return '<label class="imp"><input type="checkbox" data-ci="' + i + '"' + (x.sel ? ' checked' : '') + (ok ? '' : ' disabled') + '><div class="main"><div><b>' + esc(x.date ? fmtShort(x.date) : 'senza data') + '</b> · ' + esc((x.existing && x.existing.titolo) || x.titolo || 'Allenamento') +
+        (x.existing ? '<span class="badge merge">aggiorna</span>' : x.solo ? '<span class="badge">non trovato</span>' : '<span class="badge">nuovo</span>') + '</div><div class="hint">' +
+        (x.solo ? nr + (nr === 1 ? ' disegno da ritagliare' : ' disegni da ritagliare') :
+          x.blocchi.length + ' esercizi' + (x.blocchi.filter(function (b) { return b.lettura; }).length ? ', ' + x.blocchi.filter(function (b) { return b.lettura; }).length + ' disegni letti' : '') + (nr ? ', ' + nr + ' da ritagliare' : '')) + '</div></div></label>';
     }).join('') + '</div><div class="row" style="margin-top:10px"><button class="btn" data-s="no">Annulla</button><button class="btn accent" data-s="ok">Importa</button></div></div>';
     s.onchange = function (ev) { var el = ev.target; if (el.dataset.ci != null) list[+el.dataset.ci].sel = el.checked; };
     s.onclick = function (ev) {
       var b = ev.target.closest('[data-s]');
       if (ev.target === s || (b && b.dataset.s === 'no')) { s.hidden = true; s.onchange = null; return; }
       if (!b) return;
-      var n = 0, u = 0;
+      var n = 0, u = 0, touched = [];
       list.forEach(function (x) {
-        if (!x.sel || !x.date) return;
+        if (!x.sel || !x.date || (x.solo && !x.existing)) return;
         var t = x.existing;
         if (!t) {
           var def = Parser.weekdayDefaults(x.date) || {};
@@ -1219,10 +1226,21 @@
           db.allenamenti.push(t); n++;
         } else u++;
         mergeClaude(t, x);
+        touched.push(t);
       });
       persist(); s.hidden = true; s.onchange = null;
-      toast([n ? n + (n === 1 ? ' nuovo' : ' nuovi') : '', u ? u + (u === 1 ? ' aggiornato' : ' aggiornati') : ''].filter(Boolean).join(', ') || 'Niente importato');
-      render();
+      var msg = [n ? n + (n === 1 ? ' nuovo' : ' nuovi') : '', u ? u + (u === 1 ? ' aggiornato' : ' aggiornati') : ''].filter(Boolean).join(', ') || 'Niente importato';
+      var todo = touched.filter(function (t) { return t.blocchi.some(function (b) { return (b.riquadri || []).length; }); });
+      if (!todo.length) { toast(msg); render(); return; }
+      toast(msg + ' · ritaglio i disegni…'); render();
+      var tot = 0, miss = 0;
+      todo.reduce(function (p, t) {
+        return p.then(function () { return cropPhotos(t).then(function (r) { tot += r.ok; miss += r.miss; }); });
+      }, Promise.resolve()).then(function () {
+        persist();
+        toast(tot + (tot === 1 ? ' disegno ritagliato' : ' disegni ritagliati') + (miss ? ' · ' + miss + ' non trovati' : ''));
+        render();
+      });
     };
   }
   /** Unisce la lettura di Claude a un allenamento: non cancella i disegni ritagliati dai PDF. */
@@ -1231,7 +1249,15 @@
     if (!t.durata && x.durata) t.durata = x.durata;
     if (!t.atleti && x.atleti) t.atleti = x.atleti;
     if (!t.obiettivo && x.obiettivo) t.obiettivo = x.obiettivo;
-    var hasPdfBlocks = (t.blocchi || []).some(function (b) { return (b.disegni || []).length; });
+    if (x.solo) {
+      // solo i ritagli dei disegni: testi e scaletta restano come sono
+      x.blocchi.forEach(function (nb, i) {
+        var b = findBlock(t, nb, i);
+        if (b && (nb.riquadri || []).length) b.riquadri = nb.riquadri;
+      });
+      return;
+    }
+    var hasPdfBlocks = (t.blocchi || []).some(function (b) { return (b.disegni || []).some(function (dg) { return dg.f !== 'foto'; }); });
     if (hasPdfBlocks) {
       // tengo la scaletta letta dal PDF e aggiungo le letture dei disegni agli esercizi con lo stesso nome
       x.blocchi.forEach(function (nb) {
@@ -1240,10 +1266,69 @@
         if (b && nb.lettura) b.lettura = nb.lettura;
       });
     } else {
-      t.blocchi = x.blocchi.map(function (b) { delete b.n; return b; });
+      // la nuova lettura sostituisce la scaletta: tolgo i ritagli dalle foto fatti prima
+      (t.blocchi || []).forEach(function (b) { (b.disegni || []).forEach(function (dg) { if (dg.f === 'foto') N.del(dg.s); }); });
+      t.blocchi = x.blocchi.map(function (b) { delete b.n; if (!(b.riquadri || []).length) delete b.riquadri; return b; });
     }
     if ((x.titolo || '') && !(t.argomenti || []).length) t.argomenti = Parser.tagsFromTitle(x.titolo);
     t.lettoClaude = true; delete t.daControllare; t.modificato = new Date().toISOString();
+  }
+
+  /** Esercizio di un allenamento che corrisponde a quello letto da Claude: stesso nome, altrimenti stessa posizione. */
+  function findBlock(t, nb, i) {
+    var k = Parser.exerciseKey(nb.titolo), bl = t.blocchi || [];
+    var b = k ? bl.filter(function (ob) { return Parser.exerciseKey(ob.titolo) === k; })[0] : null;
+    if (!b && nb.titolo) b = bl.filter(function (ob) { return (ob.titolo || '').trim().toLowerCase() === nb.titolo.trim().toLowerCase(); })[0];
+    return b || null;
+  }
+  function normName(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, ''); }
+  /** Foto dell'allenamento da cui ritagliare: quella indicata da Claude, altrimenti la scheda (non l'attivazione). */
+  function pickPhoto(t, hint) {
+    var imgs = (t.allegati || []).filter(function (a) { return !isPdf(a) && (/^image\//i.test(a.mime || '') || /\.(jpe?g|png|webp)$/i.test(a.name || '')); });
+    if (!imgs.length) return null;
+    var h = normName(hint);
+    if (h) {
+      var m = imgs.filter(function (a) { return normName(a.name).indexOf(h) >= 0; })[0];
+      if (m) return m;
+    }
+    if (imgs.length === 1) return imgs[0];
+    return imgs.filter(function (a) { return !/attivaz/.test(normName(a.name)); })[0] || imgs[0];
+  }
+  function loadImage(stored, name) {
+    return new Promise(function (ok, ko) {
+      var b = N.b64(stored); if (!b) { ko(new Error('vuoto')); return; }
+      var mime = /\.png$/i.test(name || stored) ? 'image/png' : /\.webp$/i.test(name || stored) ? 'image/webp' : 'image/jpeg';
+      var im = new Image(); im.onload = function () { ok(im); }; im.onerror = ko; im.src = 'data:' + mime + ';base64,' + b;
+    });
+  }
+  /** Ritaglia dalle foto dei fogli a mano i disegni indicati da Claude e li collega agli esercizi. */
+  function cropPhotos(t) {
+    var cache = {}, res = { ok: 0, miss: 0 };
+    return (t.blocchi || []).reduce(function (p, b) {
+      var rq = b.riquadri || []; if (!rq.length) return p;
+      return p.then(function () {
+        // rifaccio i ritagli di questo esercizio
+        b.disegni = (b.disegni || []).filter(function (dg) { if (dg.f === 'foto') { N.del(dg.s); return false; } return true; });
+        return rq.reduce(function (p2, r) {
+          return p2.then(function () {
+            var a = pickPhoto(t, r.foto); if (!a) { res.miss++; return; }
+            if (!cache[a.stored]) cache[a.stored] = loadImage(a.stored, a.name);
+            return cache[a.stored].then(function (im) {
+              var sx = im.naturalWidth * r.x / 100, sy = im.naturalHeight * r.y / 100, sw = im.naturalWidth * r.w / 100, sh = im.naturalHeight * r.h / 100;
+              var W = 360, H = Math.max(40, Math.round(W * sh / sw));
+              var c = document.createElement('canvas'); c.width = W; c.height = H;
+              var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.imageSmoothingQuality = 'high';
+              x.drawImage(im, sx, sy, sw, sh, 0, 0, W, H);
+              var sig = Diagrams.signature(c);
+              var stored = N.saveImg(c.toDataURL('image/jpeg', .85).split(',')[1]);
+              if (!stored) { res.miss++; return; }
+              (b.disegni = b.disegni || []).push({ s: stored, r: sig.r, g: sig.g, f: 'foto' });
+              res.ok++;
+            }, function () { res.miss++; });
+          });
+        }, Promise.resolve()).then(function () { delete b.riquadri; });
+      });
+    }, Promise.resolve()).then(function () { if (res.ok) t.modificato = new Date().toISOString(); return res; });
   }
 
   /** Chiede quale nome tenere dopo un'unione. */
