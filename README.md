@@ -28,7 +28,9 @@ Ogni modifica caricata sul ramo `main` crea da sola un nuovo APK (GitHub Actions
 - **Partite Under 15** prese da Calendari Basket: i giorni di partita non contano come allenamenti mancanti; la prossima partita compare in alto.
 - **Avviso di nuova versione** dell'app, tema scuro automatico, animazioni.
 - **Scheda allenamento** con scaletta, file (anteprima del PDF), modifica, condivisione del riepilogo.
-- **Statistiche**: allenamenti e ore per mese, argomenti più allenati e trascurati, media dei voti, giorni di allenamento senza scheda.
+- **Statistiche**: allenamenti e ore per mese, argomenti più allenati e trascurati, esercizi più fatti e minuti per esercizio, media dei voti, giorni di allenamento senza scheda.
+- **Statistiche per esercizio** (nella sua pagina): minuti totali e medi, quanti allenamenti della stagione, ogni quanto, giorni della settimana, posizione in scaletta, voto e presenze degli allenamenti in cui c'è, volte per mese, esercizi fatti spesso insieme.
+- **Sezioni apribili**: ogni riquadro (e ogni mese della cronologia) si chiude e si riapre toccando il titolo; l'app ricorda quali hai chiuso.
 - **Esporta** per Basket Archive (JSON), tabella CSV, copia di sicurezza e ripristino.
 
 ## Formato per Basket Archive

@@ -332,3 +332,23 @@ details.lettura .k { margin-top: 8px; }
 .lthumb { flex: none; width: 72px; height: 72px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; padding: 0; background: #fff; }
 .lthumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .lrow .text { font-size: 13px; }
+
+/* sezioni che si aprono e si chiudono */
+.card.coll > h3, .card.coll > .card-h > h3, .month.coll { cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; }
+.card.coll > h3, .card.coll > .card-h > h3 { display: flex; align-items: center; gap: 8px; }
+.card.coll > h3::after, .card.coll > .card-h > h3::after, .month.coll > span:first-child::after {
+  content: ''; width: 7px; height: 7px; border-right: 2px solid var(--ink-3); border-bottom: 2px solid var(--ink-3);
+  transform: rotate(45deg) translateY(-2px); transition: transform .2s ease; margin-left: auto; flex: none;
+}
+.card.coll > h3::after { margin-left: auto; }
+.card.coll > .card-h > h3::after { margin-left: 6px; }
+.month.coll > span:first-child::after { display: inline-block; margin-left: 8px; }
+.card.closed > h3::after, .card.closed > .card-h > h3::after, .month.closed > span:first-child::after { transform: rotate(-45deg); }
+.card.closed > :not(h3):not(.card-h) { display: none; }
+.card.closed > h3, .card.closed > .card-h { margin-bottom: 0; }
+.card.closed { padding-bottom: 12px; }
+.srow { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.srow:first-of-type { border-top: 0; }
+.srow span { color: var(--ink-3); }
+.srow b { text-align: right; font-weight: 600; }
+.bars.small { height: 90px; }

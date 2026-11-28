@@ -424,6 +424,38 @@
     view.oninput = view.onchange = null;
     view.innerHTML = VIEWS[cur.name](cur.params);
     if (AFTER[cur.name]) AFTER[cur.name](cur.params);
+    makeCollapsible(cur.name);
+  }
+
+  /* ---------- sezioni che si aprono e si chiudono ---------- */
+  function secKey(name, title) { return name + ':' + String(title || '').replace(/\(.*?\)|\d+/g, '').trim().toLowerCase(); }
+  function makeCollapsible(name) {
+    var closed = db.chiuse || {};
+    Array.prototype.forEach.call(view.querySelectorAll('.card'), function (c) {
+      var h3 = c.querySelector(':scope > h3, :scope > .card-h > h3'); if (!h3) return;
+      var k = secKey(name, h3.textContent);
+      c.classList.add('coll'); c.dataset.sec = k; h3.setAttribute('role', 'button'); h3.tabIndex = 0;
+      if (closed[k]) c.classList.add('closed');
+      h3.setAttribute('aria-expanded', closed[k] ? 'false' : 'true');
+    });
+    // nella cronologia: i mesi raccolgono gli allenamenti che seguono
+    Array.prototype.forEach.call(view.querySelectorAll('.month'), function (m) {
+      var g = document.createElement('div'); g.className = 'mgroup';
+      while (m.nextElementSibling && !m.nextElementSibling.classList.contains('month')) g.appendChild(m.nextElementSibling);
+      m.parentNode.insertBefore(g, m.nextSibling);
+      var k = secKey(name, m.firstElementChild ? m.firstElementChild.textContent : m.textContent);
+      m.classList.add('coll'); m.dataset.sec = k; m.setAttribute('role', 'button');
+      if (closed[k]) { m.classList.add('closed'); g.hidden = true; }
+    });
+  }
+  function toggleSection(el) {
+    var k = el.dataset.sec, isClosed = !el.classList.contains('closed');
+    el.classList.toggle('closed', isClosed);
+    if (el.classList.contains('month') && el.nextElementSibling && el.nextElementSibling.classList.contains('mgroup')) el.nextElementSibling.hidden = isClosed;
+    var h3 = el.querySelector('h3'); if (h3) h3.setAttribute('aria-expanded', isClosed ? 'false' : 'true');
+    db.chiuse = db.chiuse || {};
+    if (isClosed) db.chiuse[k] = 1; else delete db.chiuse[k];
+    persist(); N.tick();
   }
 
   var BACK = '<button class="back" data-act="back" aria-label="Indietro"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>';
@@ -832,6 +864,7 @@
     h += '<div class="kpis"><div class="kpi"><b>' + e.uses.length + '</b><span>' + (e.uses.length === 1 ? 'volta' : 'volte') + '</span></div>' +
       '<div class="kpi"><b>' + (usualMin(e) ? usualMin(e) + "'" : '—') + '</b><span>' + (mn != null && mn !== mx ? 'da ' + mn + "' a " + mx + "'" : 'di solito') + '</span></div>' +
       '<div class="kpi"><b>' + (dates.length ? esc(fmtShort(dates[dates.length - 1])) : '—') + '</b><span>' + (dates.length > 1 ? 'prima ' + esc(fmtShort(dates[0])) : 'ultima volta') + '</span></div></div>';
+    h += exStatsCard(e);
     var nomi = Object.keys(e.nomi);
     h += '<div class="card"><div class="card-h"><h3>' + (nomi.length > 1 ? 'Nomi che hai usato' : 'Nome') + '</h3><button class="btn small" data-act="exrename" data-k="' + esc(e.key) + '">Rinomina</button></div>' +
       '<div class="chips">' + nomi.map(function (n) {
@@ -868,6 +901,76 @@
     }).join('') + '</div>';
     return h;
   };
+
+  function num(x, dec) { return String(dec ? x.toFixed(dec) : Math.round(x)).replace('.', ','); }
+  /** Statistiche di un esercizio: minuti, mesi, giorni, posizione in scaletta, voti, presenze, abbinamenti. */
+  function exStatsCard(e) {
+    var uses = e.uses.filter(function (u) { var t = byId(u.id); return t && u.date && !isFuture(t); });
+    if (!uses.length) return '';
+    var rows = [];
+    var mins = uses.map(function (u) { return u.b.minuti || 0; }).filter(Boolean);
+    var totMin = mins.reduce(function (a, b) { return a + b; }, 0);
+    if (totMin) rows.push(['Minuti in totale', totMin + "'" + (mins.length > 1 ? ' · media ' + num(totMin / mins.length) + "'" : '')]);
+    // quanto spesso
+    var cur = season(today()), st = done().filter(function (t) { return t.date && season(t.date) === cur; });
+    var inSeason = uses.filter(function (u) { return season(u.date) === cur; }).length;
+    if (st.length && inSeason) rows.push(['Negli allenamenti della stagione', inSeason + ' su ' + st.length + ' (' + Math.round(inSeason / st.length * 100) + '%)']);
+    var ds = uses.map(function (u) { return u.date; }).sort();
+    if (ds.length > 1) {
+      var gaps = 0; for (var i = 1; i < ds.length; i++) gaps += (d(ds[i]) - d(ds[i - 1])) / 864e5;
+      rows.push(['Ogni quanto', 'in media ogni ' + num(gaps / (ds.length - 1)) + ' giorni']);
+    }
+    var since = Math.round((d(today()) - d(ds[ds.length - 1])) / 864e5);
+    rows.push(['Ultima volta', since === 0 ? 'oggi' : since === 1 ? 'ieri' : since + ' giorni fa']);
+    // giorni della settimana
+    var GG = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'], wd = {};
+    uses.forEach(function (u) { var g = GG[d(u.date).getDay()]; wd[g] = (wd[g] || 0) + 1; });
+    rows.push(['Giorni', ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'].filter(function (g) { return wd[g]; }).map(function (g) { return g + ' ' + wd[g]; }).join(' · ')]);
+    // posizione nella scaletta (attivazione e fine esclusi)
+    var pos = { inizio: 0, 'a metà': 0, fine: 0 };
+    uses.forEach(function (u) {
+      var t = byId(u.id), bl = (t.blocchi || []).filter(function (b) { return isExercise(b.titolo); }), k = -1;
+      bl.forEach(function (b, j) { if (k < 0 && exKey(b.titolo) === e.key) k = j; });
+      if (k < 0 || bl.length < 2) return;
+      var f = k / (bl.length - 1); pos[f < .34 ? 'inizio' : f > .66 ? 'fine' : 'a metà']++;
+    });
+    var posTxt = Object.keys(pos).filter(function (k) { return pos[k]; }).map(function (k) { return k + ' ' + pos[k]; }).join(' · ');
+    if (posTxt) rows.push(['In scaletta', posTxt]);
+    // voto e presenze degli allenamenti in cui c'è
+    var vt = uses.map(function (u) { return byId(u.id).voto; }).filter(Boolean);
+    if (vt.length) {
+      var all = done().map(function (t) { return t.voto; }).filter(Boolean);
+      var a1 = vt.reduce(function (a, b) { return a + b; }, 0) / vt.length, a2 = all.reduce(function (a, b) { return a + b; }, 0) / all.length;
+      rows.push(['Voto degli allenamenti', num(a1, 1) + ' su ' + vt.length + (all.length > vt.length ? ' (media generale ' + num(a2, 1) + ')' : '')]);
+    }
+    var pr = uses.map(function (u) { return (byId(u.id).presenti || []).length; }).filter(Boolean);
+    if (pr.length) rows.push(['Ragazzi presenti', 'in media ' + num(pr.reduce(function (a, b) { return a + b; }, 0) / pr.length, 1)]);
+    // esercizi che fai più spesso insieme
+    var co = {};
+    uses.forEach(function (u) {
+      var seen = {};
+      (byId(u.id).blocchi || []).forEach(function (b) {
+        if (!isExercise(b.titolo)) return; var k = exKey(b.titolo); if (!k || k === e.key || seen[k]) return; seen[k] = 1;
+        if (!co[k]) co[k] = { n: 0, name: b.titolo }; co[k].n++;
+      });
+    });
+    var coTop = Object.keys(co).map(function (k) { return { k: k, n: co[k].n, name: co[k].name }; }).filter(function (x) { return x.n > 1; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 3);
+    var h = '<div class="card"><h3>Statistiche</h3>' + rows.map(function (r) { return '<div class="srow"><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>'; }).join('');
+    // volte per mese
+    var ms = []; var m0 = monthKey(ds[0]), m1 = monthKey(today());
+    for (var y = +m0.slice(0, 4), m = +m0.slice(5); (y + '-' + ('0' + m).slice(-2)) <= m1 && ms.length < 24; m++) { if (m > 12) { m = 1; y++; } ms.push(y + '-' + ('0' + m).slice(-2)); }
+    ms = ms.slice(-10);
+    if (ms.length > 1) {
+      var cnt = ms.map(function (k) { return uses.filter(function (u) { return monthKey(u.date) === k; }).length; }), mx = Math.max.apply(null, cnt.concat([1]));
+      h += '<div class="hint" style="margin:12px 0 0">Volte per mese</div><div class="bars small">' + ms.map(function (k, i) {
+        return '<div class="bar"><em>' + (cnt[i] || '') + '</em><i style="height:' + Math.round(cnt[i] / mx * 100) + '%"></i><small>' + MESI[+k.slice(5) - 1].slice(0, 3) + '</small></div>';
+      }).join('') + '</div>';
+    }
+    if (coTop.length) h += '<div class="hint" style="margin:12px 0 4px">Spesso nello stesso allenamento con</div>' + coTop.map(function (x) {
+      return '<button class="rank" data-act="exopen" data-k="' + esc(x.k) + '"><div class="n">' + esc(x.name) + '</div><div class="c" style="width:auto">' + x.n + ' volte</div></button>';
+    }).join('');
+    return h + '</div>';
+  }
 
   AFTER.esercizio = function () {
     view.onchange = function (ev) {
@@ -927,6 +1030,24 @@
         var days = Math.round((d(today()) - d(g.last)) / 864e5);
         return '<button class="rank" data-act="tag" data-tag="' + esc(g.name) + '"><div class="n">' + esc(g.name) + '<div class="d">' + esc(fmtShort(g.last)) + '</div></div><div class="c" style="width:auto">' + days + ' gg</div></button>';
       }).join('') + '</div>';
+    }
+    // esercizi: i più fatti, con i minuti
+    var exs = exercises().map(function (e) {
+      var us = e.uses.filter(function (u) { return u.date && season(u.date) === cur && !isFuture(byId(u.id) || {}); });
+      return { e: e, n: us.length, min: us.reduce(function (a, u) { return a + (u.b.minuti || 0); }, 0) };
+    }).filter(function (x) { return x.n; });
+    if (exs.length) {
+      var byN = exs.slice().sort(function (a, b) { return b.n - a.n || b.min - a.min; }), nmax = byN[0].n;
+      h += '<div class="card"><h3>Esercizi più fatti</h3><p class="hint" style="margin-top:-4px">' + exs.length + ' esercizi diversi in stagione. Tocca per le statistiche dell\'esercizio.</p>' + byN.slice(0, 10).map(function (x) {
+        return '<button class="rank" data-act="exopen" data-k="' + esc(x.e.key) + '"><div class="n">' + esc(x.e.name) + '<div class="d">' + (x.min ? x.min + "' in totale · " : '') + 'ultima ' + esc(fmtShort(x.e.last)) + '</div></div><div class="meter"><i style="width:' + Math.round(x.n / nmax * 100) + '%"></i></div><div class="c">' + x.n + '</div></button>';
+      }).join('') + '</div>';
+      var byMin = exs.filter(function (x) { return x.min; }).sort(function (a, b) { return b.min - a.min; });
+      if (byMin.length) {
+        var mmax = byMin[0].min;
+        h += '<div class="card"><h3>Dove va il tempo</h3><p class="hint" style="margin-top:-4px">Minuti dedicati a ogni esercizio in stagione.</p>' + byMin.slice(0, 10).map(function (x) {
+          return '<button class="rank" data-act="exopen" data-k="' + esc(x.e.key) + '"><div class="n">' + esc(x.e.name) + '<div class="d">' + x.n + (x.n === 1 ? ' volta' : ' volte') + '</div></div><div class="meter"><i style="width:' + Math.round(x.min / mmax * 100) + '%"></i></div><div class="c" style="width:44px">' + x.min + "'</div></button>";
+        }).join('') + '</div>';
+      }
     }
     var rated = st.filter(function (t) { return t.voto; });
     if (rated.length) {
@@ -1550,6 +1671,8 @@
     restore: function () { N.pickBackup(); }
   };
   view.addEventListener('click', function (e) {
+    var hd = e.target.closest('.card.coll > h3, .card.coll > .card-h > h3, .month.coll');
+    if (hd) { toggleSection(hd.classList.contains('month') ? hd : hd.closest('.card')); return; }
     var el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
     var fn = ACT[el.dataset.act]; if (fn) fn(el);
   });
