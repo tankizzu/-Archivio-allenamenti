@@ -639,7 +639,13 @@
     if (!ps.length) return '<div class="card"><h3>Presenze</h3><p class="hint" style="margin:0 0 10px">Aggiungi i ragazzi nella rosa per segnare chi c\'era.</p><button class="btn block" data-act="rosa">Prepara la rosa</button></div>';
     return '<div class="card"><div class="card-h"><h3>Presenze <span class="count">' + pres.length + '/' + ps.length + '</span></h3>' +
       '<button class="btn small" data-act="allp">' + (pres.length === ps.length ? 'Nessuno' : 'Tutti') + '</button></div><div class="chips">' +
-      ps.map(function (p) { return '<button class="chip' + (pres.indexOf(p.id) >= 0 ? ' on' : '') + '" data-act="pres" data-p="' + p.id + '">' + esc(playerName(p)) + '</button>'; }).join('') + '</div></div>';
+      ps.map(function (p) { return '<button class="chip' + (pres.indexOf(p.id) >= 0 ? ' on' : '') + '" data-act="pres" data-p="' + p.id + '">' + esc(playerName(p)) + '</button>'; }).join('') + '</div>' +
+      (pres.length ? (function () {
+        var yes = ps.filter(function (p) { return pres.indexOf(p.id) >= 0; }), no = ps.filter(function (p) { return pres.indexOf(p.id) < 0 && !(t.date < joinDate(p)); });
+        return mini('Presenti (' + yes.length + ')', '<div class="plist">' + yes.map(function (p) { return '<span>' + esc(playerName(p)) + '</span>'; }).join('') + '</div>') +
+          (no.length ? mini('Assenti (' + no.length + ')', '<div class="plist off">' + no.map(function (p) { return '<span>' + esc(playerName(p)) + '</span>'; }).join('') + '</div>') : '');
+      })() : '<p class="hint" style="margin:10px 0 0">Tocca i nomi di chi c\'era.</p>') +
+      '<button class="btn block" style="margin-top:10px" data-act="presenze">Resoconto presenze</button></div>';
   }
   AFTER.dettaglio = function () {
     Array.prototype.forEach.call(view.querySelectorAll('canvas[data-pdf]'), function (c) { pdfThumb(c.dataset.pdf, c); });
@@ -1093,19 +1099,12 @@
       var avg = rated.reduce(function (a, t) { return a + t.voto; }, 0) / rated.length;
       h += '<div class="card"><h3>Com\'è andata</h3><div class="row" style="align-items:center">' + stars(Math.round(avg)) + '<span class="hint" style="margin:0 0 0 8px">media ' + String(avg.toFixed(1)).replace('.', ',') + ' su ' + rated.length + ' allenamenti votati</span></div></div>';
     }
-    var withP = st.filter(function (t) { return (t.presenti || []).length; });
-    if (withP.length && db.rosa.length) {
-      var rows = db.rosa.map(function (p) {
-        var since = p.dal || '0000';
-        var tot = withP.filter(function (t) { return t.date >= since; });
-        var n = tot.filter(function (t) { return t.presenti.indexOf(p.id) >= 0; }).length;
-        return { p: p, n: n, tot: tot.length, pct: tot.length ? n / tot.length : 0 };
-      }).filter(function (r) { return r.tot && !r.p.uscito; }).sort(function (a, b) { return b.pct - a.pct || a.p.nome.localeCompare(b.p.nome, 'it'); });
-      var avgP = withP.reduce(function (a, t) { return a + t.presenti.length; }, 0) / withP.length;
-      h += '<div class="card"><h3>Presenze</h3><p class="hint" style="margin-top:-4px">Media ' + String(avgP.toFixed(1)).replace('.', ',') + ' ragazzi per allenamento, su ' + withP.length + ' allenamenti segnati.</p>' +
-        rows.map(function (r) {
-          return '<div class="rank"><div class="n">' + esc(playerName(r.p)) + '<div class="d">' + r.n + ' su ' + r.tot + (r.tot - r.n ? ' · ' + (r.tot - r.n) + (r.tot - r.n === 1 ? ' assenza' : ' assenze') : '') + '</div></div><div class="meter"><i style="width:' + Math.round(r.pct * 100) + '%"></i></div><div class="c" style="width:44px">' + Math.round(r.pct * 100) + '%</div></div>';
-        }).join('') + '</div>';
+    if (db.rosa.length) {
+      var ar = attendance(st);
+      h += '<div class="card"><div class="card-h"><h3>Presenze</h3><button class="btn small" data-act="presenze">Resoconto</button></div>' +
+        (ar.withP.length ? '<p class="hint" style="margin-top:-4px">Media ' + num(ar.avg, 1) + ' ragazzi per allenamento, su ' + ar.withP.length + ' allenamenti segnati' + (ar.todo.length ? ' (' + ar.todo.length + ' da segnare)' : '') + '.</p>' +
+          ar.rows.slice(0, 8).map(attRankHtml).join('') + (ar.rows.length > 8 ? '<button class="btn block" style="margin-top:8px" data-act="presenze">Vedi tutti i ' + ar.rows.length + '</button>' : '')
+          : '<p class="hint" style="margin:0">Segna chi c\'era nella scheda di ogni allenamento (riquadro Presenze).</p>') + '</div>';
     }
     var gamesSeason = db.partite.filter(function (g) { return season(g.data) === cur && g.data <= today(); });
     if (gamesSeason.length) h += '<div class="card"><h3>Partite giocate</h3><p class="hint" style="margin:0">' + gamesSeason.length + ' partite in stagione · ' + (st.length / gamesSeason.length).toFixed(1).replace('.', ',') + ' allenamenti per partita</p></div>';
@@ -1116,6 +1115,112 @@
           return '<div class="imp"><div class="main">' + esc(fmtLong(x)) + '</div><button class="btn small" data-act="ign" data-d="' + x + '">Non c\'era</button><button class="btn small primary" data-act="newon" data-d="' + x + '">Aggiungi</button></div>';
         }).join('') + (miss.length > 15 ? '<p class="hint">…e altri ' + (miss.length - 15) + '</p>' : '') + '</div>';
     }
+    return h;
+  };
+
+  /* ---------- presenze ---------- */
+  /** Resoconto presenze su una lista di allenamenti (passati). */
+  function attendance(list) {
+    var past = list.filter(function (t) { return t.date && !isFuture(t); }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    var withP = past.filter(function (t) { return (t.presenti || []).length; });
+    var todo = past.filter(function (t) { return !(t.presenti || []).length; });
+    var rows = db.rosa.map(function (p) {
+      var since = joinDate(p);
+      var tot = withP.filter(function (t) { return t.date >= since; });
+      var inT = tot.filter(function (t) { return t.presenti.indexOf(p.id) >= 0; });
+      var mins = inT.reduce(function (a, t) { return a + (durata(t) || 0); }, 0);
+      var streak = 0; for (var i = tot.length - 1; i >= 0 && tot[i].presenti.indexOf(p.id) >= 0; i--) streak++;
+      var lastAbs = null; for (var k = tot.length - 1; k >= 0; k--) if (tot[k].presenti.indexOf(p.id) < 0) { lastAbs = tot[k].date; break; }
+      return { p: p, n: inT.length, tot: tot.length, pct: tot.length ? inT.length / tot.length : 0, mins: mins, streak: streak, lastAbs: lastAbs };
+    }).filter(function (r) { return r.tot && (!r.p.uscito || r.n); });
+    rows.sort(function (a, b) { return b.pct - a.pct || b.n - a.n || a.p.nome.localeCompare(b.p.nome, 'it'); });
+    var avg = withP.length ? withP.reduce(function (a, t) { return a + t.presenti.length; }, 0) / withP.length : 0;
+    return { past: past, withP: withP, todo: todo, rows: rows, avg: avg };
+  }
+  function attRankHtml(r) {
+    var ab = r.tot - r.n;
+    return '<button class="rank" data-act="player" data-p="' + r.p.id + '"><div class="n">' + esc(playerName(r.p)) + (r.p.uscito ? ' <span class="hint">(uscito)</span>' : '') +
+      '<div class="d">' + r.n + ' su ' + r.tot + (ab ? ' · ' + ab + (ab === 1 ? ' assenza' : ' assenze') : ' · sempre presente') + (r.mins ? ' · ' + fmtMin(r.mins) : '') + '</div></div>' +
+      '<div class="meter' + (r.pct < .5 ? ' low' : '') + '"><i style="width:' + Math.round(r.pct * 100) + '%"></i></div><div class="c" style="width:44px">' + Math.round(r.pct * 100) + '%</div></button>';
+  }
+  /** Da quando contare un ragazzo: tutta la stagione, oppure (se scelto) dalla sua prima presenza, per chi è arrivato dopo. */
+  function joinDate(p) {
+    if (!p.daPrima) return '0000';
+    var dd = '9999';
+    db.allenamenti.forEach(function (t) { if (t.date && t.date < dd && (t.presenti || []).indexOf(p.id) >= 0) dd = t.date; });
+    return dd === '9999' ? '0000' : dd;
+  }
+  function seasonTrainings(sea) { return db.allenamenti.filter(function (t) { return t.date && season(t.date) === sea; }); }
+
+  VIEWS.presenze = function () {
+    var cur = ui.pSeason || season(today());
+    var seasons = []; db.allenamenti.forEach(function (t) { if (t.date && seasons.indexOf(season(t.date)) < 0) seasons.push(season(t.date)); });
+    if (seasons.indexOf(cur) < 0) seasons.push(cur); seasons.sort().reverse();
+    var ar = attendance(seasonTrainings(cur));
+    var h = '<div class="top"><div class="top-row">' + BACK + '<h1>Presenze</h1></div><div class="sub">Chi si è allenato di più e chi di meno</div>' +
+      (seasons.length > 1 ? '<div class="search"><select id="pseason" aria-label="Stagione">' + seasons.map(function (x) { return '<option' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select></div>' : '') + '</div>';
+    if (!db.rosa.length) return h + '<div class="empty"><h2>Nessun ragazzo in rosa</h2><p>Aggiungi i ragazzi per segnare le presenze a ogni allenamento.</p><button class="btn primary" data-act="rosa">Prepara la rosa</button></div>';
+    h += '<div class="kpis"><div class="kpi"><b>' + ar.withP.length + '</b><span>allenamenti segnati</span></div><div class="kpi"><b>' + (ar.withP.length ? num(ar.avg, 1) : '—') + '</b><span>presenti in media</span></div>' +
+      '<div class="kpi"><b>' + ar.todo.length + '</b><span>da segnare</span></div></div>';
+    if (!ar.withP.length) return h + '<div class="empty"><p>Apri un allenamento e segna chi c\'era nel riquadro Presenze: qui compare il resoconto.</p></div>' + todoCard(ar);
+    var ord = ui.pOrd || 'pct', rows = ar.rows.slice();
+    if (ord === 'meno') rows.reverse();
+    if (ord === 'ore') rows.sort(function (a, b) { return b.mins - a.mins; });
+    if (ord === 'nome') rows.sort(function (a, b) { return (a.p.numero || 999) - (b.p.numero || 999) || a.p.nome.localeCompare(b.p.nome, 'it'); });
+    h += '<div class="card"><div class="card-h"><h3>Classifica</h3><select id="pord" class="small-sel" aria-label="Ordine">' +
+      [['pct', 'Più presenti'], ['meno', 'Meno presenti'], ['ore', 'Più ore'], ['nome', 'Per numero']].map(function (o) { return '<option value="' + o[0] + '"' + (ord === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
+      rows.map(attRankHtml).join('') + '<p class="hint">Tocca un nome per il suo dettaglio. Per chi è arrivato a stagione iniziata puoi contare le presenze dalla sua prima volta.</p></div>';
+    // griglia: ultimi allenamenti
+    var last = ar.withP.slice(-12), ps = rows.map(function (r) { return r.p; });
+    h += '<div class="card"><h3>Ultimi ' + last.length + ' allenamenti</h3><div class="pgrid-wrap"><table class="pgrid"><thead><tr><th></th>' + last.map(function (t) {
+      var x = d(t.date); return '<th><button data-act="open" data-id="' + t.id + '">' + x.getDate() + '<small>' + MESI[x.getMonth()].slice(0, 3) + '</small></button></th>';
+    }).join('') + '</tr></thead><tbody>' + ps.map(function (p) {
+      return '<tr><td class="pn">' + esc(p.numero ? '#' + p.numero + ' ' + p.nome.split(' ')[0] : p.nome.split(' ')[0]) + '</td>' + last.map(function (t) {
+        var before = t.date < joinDate(p), on = t.presenti.indexOf(p.id) >= 0;
+        return '<td>' + (before ? '' : on ? '<i class="pd on">✓</i>' : '<i class="pd off">✗</i>') + '</td>';
+      }).join('') + '</tr>';
+    }).join('') + '<tr class="tot"><td class="pn">Totale</td>' + last.map(function (t) { return '<td>' + t.presenti.length + '</td>'; }).join('') + '</tr></tbody></table></div></div>';
+    return h + todoCard(ar);
+  };
+  function todoCard(ar) {
+    if (!ar.todo.length) return '';
+    return '<div class="card"><h3>Presenze da segnare (' + ar.todo.length + ')</h3>' + ar.todo.slice().reverse().slice(0, 20).map(function (t) {
+      return '<button class="rank" data-act="open" data-id="' + t.id + '"><div class="n">' + esc(fmtLong(t.date)) + '<div class="d">' + esc(t.titolo || 'Allenamento') + '</div></div><div class="c" style="width:auto">›</div></button>';
+    }).join('') + '</div>';
+  }
+  AFTER.presenze = function () {
+    var o = document.getElementById('pord'), se = document.getElementById('pseason');
+    if (o) o.addEventListener('change', function () { ui.pOrd = o.value; render(); });
+    if (se) se.addEventListener('change', function () { ui.pSeason = se.value; render(); });
+  };
+
+  VIEWS.giocatore = function (p) {
+    var pl = db.rosa.filter(function (x) { return x.id === p.id; })[0];
+    if (!pl) return '<div class="top"><div class="top-row">' + BACK + '<h1>Non trovato</h1></div></div>';
+    var cur = ui.pSeason || season(today());
+    var ar = attendance(seasonTrainings(cur)), r = ar.rows.filter(function (x) { return x.p.id === pl.id; })[0];
+    var h = '<div class="top"><div class="top-row">' + BACK + '<h1>' + esc(playerName(pl)) + '</h1></div><div class="sub">Stagione ' + esc(cur) + (pl.uscito ? ' · uscito dalla rosa' : '') + '</div></div>';
+    if (!r) return h + '<div class="empty"><p>Nessuna presenza segnata in questa stagione.</p></div>';
+    h += '<div class="kpis"><div class="kpi"><b>' + Math.round(r.pct * 100) + '%</b><span>' + r.n + ' su ' + r.tot + '</span></div><div class="kpi"><b>' + (r.mins ? fmtMin(r.mins) : '—') + '</b><span>allenate</span></div>' +
+      '<div class="kpi"><b>' + r.streak + '</b><span>di fila ora</span></div></div>';
+    var pos = ar.rows.indexOf(r) + 1;
+    h += '<div class="card"><h3>In breve</h3>' + [
+      ['Posizione', pos + '° su ' + ar.rows.length],
+      ['Assenze', String(r.tot - r.n)],
+      ['Ultima assenza', r.lastAbs ? fmtLong(r.lastAbs) : 'mai'],
+      ['Contato dal', joinDate(pl) !== '0000' ? fmtLong(joinDate(pl)) : 'inizio stagione']
+    ].map(function (x) { return '<div class="srow"><span>' + esc(x[0]) + '</span><b>' + esc(x[1]) + '</b></div>'; }).join('') +
+      '<button class="btn block" style="margin-top:10px" data-act="pdaprima" data-p="' + pl.id + '">' + (pl.daPrima ? 'Conta tutta la stagione' : 'È arrivato dopo: conta dalla sua prima presenza') + '</button></div>';
+    var since = joinDate(pl);
+    var months = {};
+    ar.withP.filter(function (t) { return t.date >= since; }).forEach(function (t) { var k = monthKey(t.date); (months[k] = months[k] || []).push(t); });
+    h += '<div class="card"><h3>Allenamenti</h3>' + Object.keys(months).sort().reverse().map(function (k) {
+      var ts = months[k], n = ts.filter(function (t) { return t.presenti.indexOf(pl.id) >= 0; }).length;
+      return mini(monthLabel(k) + ' · ' + n + '/' + ts.length, ts.slice().reverse().map(function (t) {
+        var on = t.presenti.indexOf(pl.id) >= 0;
+        return '<button class="rank" data-act="open" data-id="' + t.id + '"><div class="n">' + esc(fmtLong(t.date)) + '<div class="d">' + esc(t.titolo || 'Allenamento') + '</div></div><div class="c" style="width:auto"><i class="pd ' + (on ? 'on">✓' : 'off">✗') + '</i></div></button>';
+      }).join(''));
+    }).join('') + '</div>';
     return h;
   };
 
@@ -1131,7 +1236,7 @@
       '<div class="card menu"><h3>Lettura con Claude</h3><p>Per i fogli scritti a mano e i disegni: 1) copi la richiesta e si apre Claude, 2) alleghi le foto o i PDF di uno o più allenamenti e invii, 3) copi la risposta e la incolli qui. Gratis, col tuo abbonamento.</p>' +
         claudeBatches() +
         '<button class="btn block" data-act="askclaude">Copia solo la richiesta e apri Claude</button><button class="btn accent block" data-act="pasteclaude">Incolla la risposta di Claude</button></div>' +
-      '<div class="card menu"><h3>Rosa</h3><p>' + (activePlayers().length ? activePlayers().length + ' ragazzi. Servono per segnare le presenze.' : 'Aggiungi i ragazzi per segnare le presenze a ogni allenamento.') + '</p><button class="btn block" data-act="rosa">' + (db.rosa.length ? 'Modifica la rosa' : 'Prepara la rosa') + '</button></div>' +
+      '<div class="card menu"><h3>Rosa</h3><p>' + (activePlayers().length ? activePlayers().length + ' ragazzi. Servono per segnare le presenze.' : 'Aggiungi i ragazzi per segnare le presenze a ogni allenamento.') + '</p><button class="btn block" data-act="rosa">' + (db.rosa.length ? 'Modifica la rosa' : 'Prepara la rosa') + '</button>' + (db.rosa.length ? '<button class="btn block" style="margin-top:8px" data-act="presenze">Resoconto presenze</button>' : '') + '</div>' +
       '<div class="card menu"><h3>Partite</h3><p>' + (ng ? ng + ' partite Under 15 prese da Calendari Basket' + (db.partiteAgg ? ', aggiornate ' + esc(fmtShort(db.partiteAgg.slice(0, 10))) : '') + '. Nei giorni di partita l\'allenamento non conta come mancante.' : 'Prendo le partite Under 15 da Calendari Basket (serve internet).') + '</p><button class="btn block" data-act="syncgames">Aggiorna partite</button></div>' +
       '<div class="card menu"><h3>Importa</h3><p>PDF e foto dalla cartella di Drive. Puoi rifarlo quando vuoi: i file già presenti vengono saltati.</p><button class="btn accent block" data-act="import">Importa file</button></div>' +
       '<div class="card menu"><h3>Esporta</h3><p>Tutti gli allenamenti con la scaletta: il file .json servirà anche per Basket Archive, la tabella si apre con Excel o Fogli Google.</p>' +
@@ -1620,6 +1725,13 @@
       };
     },
     rosa: function () { go('rosa', {}); },
+    presenze: function () { go('presenze', {}); },
+    player: function (el) { go('giocatore', { id: el.dataset.p }); },
+    pdaprima: function (el) {
+      var pl = db.rosa.filter(function (x) { return x.id === el.dataset.p; })[0]; if (!pl) return;
+      pl.daPrima = !pl.daPrima; persist(); render();
+      toast(pl.daPrima ? 'Contato dalla prima presenza' : 'Contato da inizio stagione');
+    },
     padd: function () {
       var nm = document.getElementById('pname'), nu = document.getElementById('pnum');
       var name = (nm.value || '').trim(); if (!name) { nm.focus(); return; }

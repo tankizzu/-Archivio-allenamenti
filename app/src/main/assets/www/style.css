@@ -370,3 +370,20 @@ details.lettura .k { margin-top: 8px; }
 .hero.closed .hero-top { margin-bottom: 0; }
 .collall { display: block; margin: 8px 0 0 auto; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12.5px; font-weight: 600; }
 .collall:active { opacity: .7; }
+/* presenze */
+.plist { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 6px; }
+.plist span { font-size: 13px; padding: 3px 9px; border-radius: 999px; background: var(--ok-bg); color: var(--ok); font-weight: 600; }
+.plist.off span { background: var(--warn-bg); color: var(--warn); }
+.meter.low i { background: var(--warn); }
+.small-sel { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+.pgrid-wrap { overflow-x: auto; margin: 0 -14px; padding: 0 14px; }
+.pgrid { border-collapse: collapse; font-size: 13px; min-width: 100%; }
+.pgrid th, .pgrid td { text-align: center; padding: 5px 4px; border-top: 1px solid var(--line); white-space: nowrap; }
+.pgrid thead th { border-top: 0; }
+.pgrid th button { border: 0; background: none; color: var(--ink); font: inherit; font-weight: 700; display: flex; flex-direction: column; align-items: center; line-height: 1.1; padding: 0; }
+.pgrid th small { font-size: 10px; color: var(--ink-3); font-weight: 600; }
+.pgrid td.pn { text-align: left; font-weight: 600; position: sticky; left: 0; background: var(--card); padding-right: 8px; }
+.pgrid tr.tot td { font-weight: 700; color: var(--ink-2); }
+.pd { font-style: normal; font-weight: 800; }
+.pd.on { color: var(--ok); }
+.pd.off { color: var(--warn); opacity: .7; }
