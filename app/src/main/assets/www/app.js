@@ -428,6 +428,8 @@
   }
 
   /* ---------- sezioni che si aprono e si chiudono ---------- */
+  /** Mini sezione apribile dentro un riquadro. */
+  function mini(title, body) { return '<div class="mini sub"><button class="mini-h">' + esc(title) + '</button><div class="mini-b">' + body + '</div></div>'; }
   function secKey(name, title) { return name + ':' + String(title || '').replace(/\(.*?\)|\d+/g, '').trim().toLowerCase(); }
   function makeCollapsible(name) {
     var closed = db.chiuse || {};
@@ -438,6 +440,17 @@
       if (closed[k]) c.classList.add('closed');
       h3.setAttribute('aria-expanded', closed[k] ? 'false' : 'true');
     });
+    // mini sezioni (esercizi della scaletta, parti di un riquadro)
+    Array.prototype.forEach.call(view.querySelectorAll('.mini'), function (m) {
+      var hd = m.querySelector('.mini-h'); if (!hd) return;
+      var k = m.dataset.sk || secKey(name, 'mini:' + hd.textContent);
+      m.dataset.sec = k; m.classList.add('coll');
+      var isC = m.dataset.sk ? (k in closed ? !!closed[k] : !!closed[name + ':tutti']) : !!closed[k];
+      if (isC) m.classList.add('closed');
+    });
+    // cronologia: il riquadro della stagione si riduce alla prima riga
+    var hero = view.querySelector('.hero');
+    if (hero) { hero.dataset.sec = name + ':hero'; hero.classList.add('coll'); if (closed[name + ':hero']) hero.classList.add('closed'); }
     // nella cronologia: i mesi raccolgono gli allenamenti che seguono
     Array.prototype.forEach.call(view.querySelectorAll('.month'), function (m) {
       var g = document.createElement('div'); g.className = 'mgroup';
@@ -447,6 +460,27 @@
       m.classList.add('coll'); m.dataset.sec = k; m.setAttribute('role', 'button');
       if (closed[k]) { m.classList.add('closed'); g.hidden = true; }
     });
+    // «Riduci tutto / Espandi tutto» in cima quando le sezioni sono tante
+    var all = view.querySelectorAll('.coll'), top = view.querySelector('.top');
+    if (all.length >= 3 && top) {
+      var anyOpen = Array.prototype.some.call(all, function (c) { return !c.classList.contains('closed'); });
+      var b = document.createElement('button'); b.className = 'collall'; b.dataset.view = name;
+      b.textContent = anyOpen ? 'Riduci tutto' : 'Espandi tutto'; b.dataset.mode = anyOpen ? 'close' : 'open';
+      top.appendChild(b);
+    }
+  }
+  function setAll(name, close) {
+    db.chiuse = db.chiuse || {};
+    Array.prototype.forEach.call(view.querySelectorAll('.coll'), function (el) {
+      el.classList.toggle('closed', close);
+      if (el.classList.contains('month') && el.nextElementSibling && el.nextElementSibling.classList.contains('mgroup')) el.nextElementSibling.hidden = close;
+      if (close) db.chiuse[el.dataset.sec] = 1; else delete db.chiuse[el.dataset.sec];
+    });
+    // la scaletta ricorda la scelta anche per gli altri allenamenti
+    Object.keys(db.chiuse).forEach(function (k) { if (/^sb:/.test(k)) delete db.chiuse[k]; });
+    if (close) db.chiuse[name + ':tutti'] = 1; else delete db.chiuse[name + ':tutti'];
+    persist(); N.tick();
+    var b = view.querySelector('.collall'); if (b) { b.textContent = close ? 'Espandi tutto' : 'Riduci tutto'; b.dataset.mode = close ? 'open' : 'close'; }
   }
   function toggleSection(el) {
     var k = el.dataset.sec, isClosed = !el.classList.contains('closed');
@@ -454,8 +488,11 @@
     if (el.classList.contains('month') && el.nextElementSibling && el.nextElementSibling.classList.contains('mgroup')) el.nextElementSibling.hidden = isClosed;
     var h3 = el.querySelector('h3'); if (h3) h3.setAttribute('aria-expanded', isClosed ? 'false' : 'true');
     db.chiuse = db.chiuse || {};
-    if (isClosed) db.chiuse[k] = 1; else delete db.chiuse[k];
+    if (/^sb:/.test(k)) db.chiuse[k] = isClosed ? 1 : 0; // la scaletta ha un valore predefinito: salvo anche le aperture
+    else if (isClosed) db.chiuse[k] = 1; else delete db.chiuse[k];
     persist(); N.tick();
+    var b = view.querySelector('.collall');
+    if (b) { var anyOpen = Array.prototype.some.call(view.querySelectorAll('.coll'), function (c) { return !c.classList.contains('closed'); }); b.textContent = anyOpen ? 'Riduci tutto' : 'Espandi tutto'; b.dataset.mode = anyOpen ? 'close' : 'open'; }
   }
 
   var BACK = '<button class="back" data-act="back" aria-label="Indietro"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>';
@@ -551,20 +588,22 @@
     var h = '<div class="top"><div class="top-row">' + BACK + '<h1>' + esc(t.titolo || 'Allenamento') + '</h1>' +
       '<button class="icon-btn" data-act="share" aria-label="Condividi"><svg viewBox="0 0 24 24"><path d="M4 12v7h16v-7M12 3v12M7 8l5-5 5 5"/></svg></button></div>' +
       '<div class="sub">' + (isFuture(t) ? 'In programma · ' : '') + esc(season(t.date || today())) + ' · ' + esc(t.squadra || 'U15 Bulldogs') + '</div></div>';
-    h += '<div class="card"><div class="grid">' + info.map(function (r) { return '<div><div class="k">' + r[0] + '</div><div class="v">' + esc(r[1]) + '</div></div>'; }).join('') + '</div>' +
+    h += '<div class="card"><h3>Dati</h3><div class="grid">' + info.map(function (r) { return '<div><div class="k">' + r[0] + '</div><div class="v">' + esc(r[1]) + '</div></div>'; }).join('') + '</div>' +
       ((t.argomenti || []).length ? '<div class="tags" style="margin-top:12px">' + t.argomenti.map(function (g) { return '<button class="tag" data-act="tag" data-tag="' + esc(g) + '" style="border:0">' + esc(g) + '</button>'; }).join('') + '</div>' : '') + '</div>';
     if (t.daControllare) h += '<div class="banner static">La scaletta è stata letta da una foto scritta a mano: controllala in Modifica.<button class="btn small" data-act="checked">È giusta</button></div>';
     if (!isFuture(t)) h += '<div class="card rate"><h3>Com\'è andata</h3>' + stars(t.voto, 'rate') + '</div>';
     if (!isFuture(t)) h += presenceCard(t);
     if (t.obiettivo) h += '<div class="card"><h3>Obiettivo</h3><div class="text">' + esc(t.obiettivo) + '</div></div>';
     if ((t.blocchi || []).length) {
-      h += '<div class="card"><h3>Scaletta</h3>' + t.blocchi.map(function (b) {
-        return '<div class="sblock"><div class="time"><b>' + (b.minuti ? b.minuti + "'" : '') + '</b>' + esc(b.inizio || '') + '</div><div>' +
+      h += '<div class="card"><h3>Scaletta <span class="count">' + t.blocchi.length + '</span></h3>' + t.blocchi.map(function (b, bi) {
+        var body = !!(b.descrizione || (b.varianti || []).length || (b.disegni || []).length || b.lettura);
+        return '<div class="sblock' + (body ? ' mini' : '') + '" data-sk="sb:' + esc(t.id) + ':' + bi + '"><div class="time' + (body ? ' mini-h' : '') + '"><b>' + (b.minuti ? b.minuti + "'" : '') + '</b>' + esc(b.inizio || '') + '</div><div class="sb-c">' +
           (b.fase && b.fase !== b.titolo ? '<div class="fase">' + esc(b.fase) + '</div>' : '') +
-          '<button class="bt linkish" data-act="exopen" data-k="' + esc(exKey(b.titolo)) + '">' + esc(b.titolo || '—') + '</button>' + (b.descrizione ? '<div class="text">' + esc(b.descrizione) + '</div>' : '') +
+          '<div class="sb-top"><button class="bt linkish" data-act="exopen" data-k="' + esc(exKey(b.titolo)) + '">' + esc(b.titolo || '—') + '</button>' + (body ? '<button class="sb-tog mini-h" aria-label="Apri o chiudi"></button>' : '') + '</div>' +
+          '<div class="mini-b">' + (b.descrizione ? '<div class="text">' + esc(b.descrizione) + '</div>' : '') +
           (b.varianti || []).map(function (v) { return '<div class="var">Variante: ' + esc(v) + '</div>'; }).join('') +
           ((b.disegni || []).length ? '<div class="bthumbs">' + b.disegni.map(function (dg) { return '<button data-act="view" data-s="' + esc(dg.s) + '"><img src="' + esc(N.url(dg.s)) + '" alt="Disegno" loading="lazy"></button>'; }).join('') + '</div>' +
-            readingHtml(b.disegni) : '') + (b.lettura ? '<details class="lettura"><summary>Lettura del disegno</summary><div class="text">' + esc(b.lettura) + '</div><div class="hint">Letta da Claude.</div></details>' : '') + '</div></div>';
+            readingHtml(b.disegni) : '') + (b.lettura ? '<details class="lettura"><summary>Lettura del disegno</summary><div class="text">' + esc(b.lettura) + '</div><div class="hint">Letta da Claude.</div></details>' : '') + '</div></div></div>';
       }).join('') + '</div>';
     }
     if (t.note) h += '<div class="card"><h3>Note</h3><div class="text">' + esc(t.note) + '</div></div>';
@@ -955,20 +994,20 @@
       });
     });
     var coTop = Object.keys(co).map(function (k) { return { k: k, n: co[k].n, name: co[k].name }; }).filter(function (x) { return x.n > 1; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 3);
-    var h = '<div class="card"><h3>Statistiche</h3>' + rows.map(function (r) { return '<div class="srow"><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>'; }).join('');
+    var h = '<div class="card"><h3>Statistiche</h3>' + mini('Numeri', rows.map(function (r) { return '<div class="srow"><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>'; }).join(''));
     // volte per mese
     var ms = []; var m0 = monthKey(ds[0]), m1 = monthKey(today());
     for (var y = +m0.slice(0, 4), m = +m0.slice(5); (y + '-' + ('0' + m).slice(-2)) <= m1 && ms.length < 24; m++) { if (m > 12) { m = 1; y++; } ms.push(y + '-' + ('0' + m).slice(-2)); }
     ms = ms.slice(-10);
     if (ms.length > 1) {
       var cnt = ms.map(function (k) { return uses.filter(function (u) { return monthKey(u.date) === k; }).length; }), mx = Math.max.apply(null, cnt.concat([1]));
-      h += '<div class="hint" style="margin:12px 0 0">Volte per mese</div><div class="bars small">' + ms.map(function (k, i) {
+      h += mini('Volte per mese', '<div class="bars small">' + ms.map(function (k, i) {
         return '<div class="bar"><em>' + (cnt[i] || '') + '</em><i style="height:' + Math.round(cnt[i] / mx * 100) + '%"></i><small>' + MESI[+k.slice(5) - 1].slice(0, 3) + '</small></div>';
-      }).join('') + '</div>';
+      }).join('') + '</div>');
     }
-    if (coTop.length) h += '<div class="hint" style="margin:12px 0 4px">Spesso nello stesso allenamento con</div>' + coTop.map(function (x) {
+    if (coTop.length) h += mini('Spesso nello stesso allenamento con', coTop.map(function (x) {
       return '<button class="rank" data-act="exopen" data-k="' + esc(x.k) + '"><div class="n">' + esc(x.name) + '</div><div class="c" style="width:auto">' + x.n + ' volte</div></button>';
-    }).join('');
+    }).join(''));
     return h + '</div>';
   }
 
@@ -1671,6 +1710,9 @@
     restore: function () { N.pickBackup(); }
   };
   view.addEventListener('click', function (e) {
+    var ca = e.target.closest('.collall'); if (ca) { setAll(ca.dataset.view, ca.dataset.mode === 'close'); return; }
+    var mh = e.target.closest('.mini.coll .mini-h'); if (mh) { toggleSection(mh.closest('.mini')); return; }
+    var hr = e.target.closest('.hero.coll .hero-top'); if (hr) { toggleSection(hr.closest('.hero')); return; }
     var hd = e.target.closest('.card.coll > h3, .card.coll > .card-h > h3, .month.coll');
     if (hd) { toggleSection(hd.classList.contains('month') ? hd : hd.closest('.card')); return; }
     var el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
