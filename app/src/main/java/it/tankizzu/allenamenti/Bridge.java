@@ -229,6 +229,79 @@ public class Bridge {
         }).start();
     }
 
+    /**
+     * Chiamata al «ponte» di Basket Archive (App web di Apps Script): POST text/plain e risposta JSON.
+     * Apps Script risponde con un reindirizzamento: lo seguo a mano con una GET, come fa il browser.
+     * Il risultato torna in window.onFetch(id, ok, testo).
+     */
+    @JavascriptInterface
+    public void postAsync(String url, String body, String id) {
+        if (url == null || !url.startsWith("https://script.google.com/")) { activity.runJs("window.onFetch && window.onFetch(" + JSONObject.quote(id) + ",false,'')"); return; }
+        new Thread(() -> {
+            boolean ok = false;
+            String text = "";
+            try {
+                java.net.HttpURLConnection con = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                con.setInstanceFollowRedirects(false);
+                con.setConnectTimeout(15000);
+                con.setReadTimeout(120000);
+                con.setRequestMethod("POST");
+                con.setDoOutput(true);
+                con.setRequestProperty("Content-Type", "text/plain;charset=utf-8");
+                con.setRequestProperty("User-Agent", "ArchivioAllenamenti");
+                try (java.io.OutputStream o = con.getOutputStream()) { o.write(body.getBytes(StandardCharsets.UTF_8)); }
+                int code = con.getResponseCode();
+                String loc = con.getHeaderField("Location");
+                java.net.HttpURLConnection cur = con;
+                for (int n = 0; n < 5 && code >= 300 && code < 400 && loc != null && loc.startsWith("https://"); n++) {
+                    cur.disconnect();
+                    cur = (java.net.HttpURLConnection) new java.net.URL(loc).openConnection();
+                    cur.setInstanceFollowRedirects(false);
+                    cur.setConnectTimeout(15000);
+                    cur.setReadTimeout(120000);
+                    cur.setRequestProperty("User-Agent", "ArchivioAllenamenti");
+                    code = cur.getResponseCode();
+                    loc = cur.getHeaderField("Location");
+                }
+                if (code == 200) {
+                    try (InputStream in = cur.getInputStream()) { text = new String(MainActivity.readAll(in), StandardCharsets.UTF_8); ok = true; }
+                }
+                cur.disconnect();
+            } catch (Exception ignored) { }
+            activity.runJs("window.onFetch && window.onFetch(" + JSONObject.quote(id) + "," + ok + "," + JSONObject.quote(text) + ")");
+        }).start();
+    }
+
+    /**
+     * Scarica un'immagine (miniatura di un esercizio di Basket Archive) tra gli allegati.
+     * Risponde in window.onImage(id, nomeSalvato) — nome vuoto se non è un'immagine o non si scarica.
+     */
+    @JavascriptInterface
+    public void fetchImageAsync(String url, String id) {
+        if (url == null || !url.startsWith("https://")) { activity.runJs("window.onImage && window.onImage(" + JSONObject.quote(id) + ",'')"); return; }
+        new Thread(() -> {
+            String name = "";
+            try {
+                java.net.HttpURLConnection con = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                con.setConnectTimeout(10000);
+                con.setReadTimeout(30000);
+                con.setRequestProperty("User-Agent", "ArchivioAllenamenti");
+                String type = con.getContentType();
+                if (con.getResponseCode() == 200 && type != null && type.startsWith("image/") && con.getContentLength() < 8_000_000) {
+                    byte[] data;
+                    try (InputStream in = con.getInputStream()) { data = MainActivity.readAll(in); }
+                    if (data.length > 0 && data.length < 8_000_000) {
+                        String ext = type.contains("png") ? ".png" : type.contains("webp") ? ".webp" : ".jpg";
+                        name = System.currentTimeMillis() + "_b" + (int) (Math.random() * 100000) + ext;
+                        try (FileOutputStream o = new FileOutputStream(new File(MainActivity.attachDir(activity), name))) { o.write(data); }
+                    }
+                }
+                con.disconnect();
+            } catch (Exception e) { name = ""; }
+            activity.runJs("window.onImage && window.onImage(" + JSONObject.quote(id) + "," + JSONObject.quote(name) + ")");
+        }).start();
+    }
+
     /** Legge il testo di una foto, sul telefono (ML Kit, senza internet né account). */
     @JavascriptInterface
     public boolean canOcr() { return true; }

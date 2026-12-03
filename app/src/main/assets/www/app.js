@@ -21,6 +21,8 @@
     canOcr: function () { try { return !!(A.canOcr && A.canOcr()); } catch (e) { return false; } },
     ocr: function (s, id) { A.ocr(s, id); },
     fetch: function (u, id) { A.fetchAsync(u, id); },
+    post: function (u, body, id) { if (A.postAsync) A.postAsync(u, body, id); else window.onFetch(id, false, ''); },
+    fetchImage: function (u, id) { if (A.fetchImageAsync) A.fetchImageAsync(u, id); else window.onImage(id, ''); },
     openUrl: function (u) { A.openUrl(u); },
     tick: function () { try { A.tick(); } catch (e) {} },
     saveImg: function (b64) { try { return A.writeImage(b64); } catch (e) { return ''; } },
@@ -62,6 +64,12 @@
     canOcr: function () { return false; },
     ocr: function (s, id) { window.onOcr(id, false, ''); },
     fetch: function (u, id) { fetch(u).then(function (r) { return r.ok ? r.text() : Promise.reject(); }).then(function (t) { window.onFetch(id, true, t); }, function () { window.onFetch(id, false, ''); }); },
+    post: function (u, body, id) { fetch(u, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body }).then(function (r) { return r.ok ? r.text() : Promise.reject(); }).then(function (t) { window.onFetch(id, true, t); }, function () { window.onFetch(id, false, ''); }); },
+    fetchImage: function (u, id) {
+      fetch(u).then(function (r) { return r.ok && /^image\//.test(r.headers.get('content-type') || '') ? r.blob() : Promise.reject(); }).then(function (b) {
+        var fr = new FileReader(); fr.onload = function () { var b64 = String(fr.result).split(',')[1], k = Date.now() + '_b' + Math.random().toString(36).slice(2, 7) + '.jpg'; mem[k] = { b64: b64, url: fr.result }; window.onImage(id, k); }; fr.readAsDataURL(b);
+      }, function () { window.onImage(id, ''); });
+    },
     openUrl: function (u) { window.open(u); },
     tick: function () {},
     copy: function (t) { try { navigator.clipboard.writeText(t); } catch (e) {} },
@@ -73,6 +81,7 @@
   var waits = {};
   function waitFor(id) { return new Promise(function (res) { waits[id] = res; }); }
   window.onOcr = window.onFetch = function (id, ok, text) { var r = waits[id]; delete waits[id]; if (r) r(ok ? text : null); };
+  window.onImage = function (id, stored) { var r = waits[id]; delete waits[id]; if (r) r(stored || null); };
   function ocrText(stored) { var id = 'o' + Math.random().toString(36).slice(2); var p = waitFor(id); N.ocr(stored, id); return p; }
   function getText(url) { var id = 'f' + Math.random().toString(36).slice(2); var p = waitFor(id); N.fetch(url, id); return p; }
   function browserPick(accept, multiple, cb) {
@@ -1236,6 +1245,7 @@
       '<div class="card menu"><h3>Lettura con Claude</h3><p>Per i fogli scritti a mano e i disegni: 1) copi la richiesta e si apre Claude, 2) alleghi le foto o i PDF di uno o più allenamenti e invii, 3) copi la risposta e la incolli qui. Gratis, col tuo abbonamento.</p>' +
         claudeBatches() +
         '<button class="btn block" data-act="askclaude">Copia solo la richiesta e apri Claude</button><button class="btn accent block" data-act="pasteclaude">Incolla la risposta di Claude</button></div>' +
+      baCard() +
       '<div class="card menu"><h3>Rosa</h3><p>' + (activePlayers().length ? activePlayers().length + ' ragazzi. Servono per segnare le presenze.' : 'Aggiungi i ragazzi per segnare le presenze a ogni allenamento.') + '</p><button class="btn block" data-act="rosa">' + (db.rosa.length ? 'Modifica la rosa' : 'Prepara la rosa') + '</button>' + (db.rosa.length ? '<button class="btn block" style="margin-top:8px" data-act="presenze">Resoconto presenze</button>' : '') + '</div>' +
       '<div class="card menu"><h3>Partite</h3><p>' + (ng ? ng + ' partite Under 15 prese da Calendari Basket' + (db.partiteAgg ? ', aggiornate ' + esc(fmtShort(db.partiteAgg.slice(0, 10))) : '') + '. Nei giorni di partita l\'allenamento non conta come mancante.' : 'Prendo le partite Under 15 da Calendari Basket (serve internet).') + '</p><button class="btn block" data-act="syncgames">Aggiorna partite</button></div>' +
       '<div class="card menu"><h3>Importa</h3><p>PDF e foto dalla cartella di Drive. Puoi rifarlo quando vuoi: i file già presenti vengono saltati.</p><button class="btn accent block" data-act="import">Importa file</button></div>' +
@@ -1758,6 +1768,21 @@
     syncgames: function () { syncGames(true); },
     tema: function (el) { db.tema = el.dataset.v; persist(); applyTheme(true); render(); N.tick(); },
     checkupd: function () { checkUpdate(true); },
+    baconnect: function () {
+      var u = (document.getElementById('ba-url') || {}).value || '', k = (document.getElementById('ba-key') || {}).value || '', dal = (document.getElementById('ba-dal') || {}).value || '';
+      u = u.trim(); k = k.trim();
+      if (!BALink.validUrl(u)) { toast('Indirizzo non valido: deve essere https://script.google.com/macros/s/…/exec'); return; }
+      if (!k) { toast('Inserisci la chiave'); return; }
+      BALink.setConfig({ url: u, chiave: k, dal: dal || mondayOf(today()) });
+      syncBA(true);
+    },
+    basync: function () { syncBA(true); },
+    badal: function () { var v = (document.getElementById('ba-dal') || {}).value; if (v) { BALink.setConfig({ dal: v }); toast('Prendo gli allenamenti dal ' + fmtShort(v)); syncBA(true); } },
+    baoff: function () {
+      confirmSheet('Scollegare Basket Archive?', 'Gli allenamenti già arrivati restano. Indirizzo e chiave vengono tolti da questo telefono.', 'Scollega', function () {
+        BALink.setConfig({ url: '', chiave: '' }); db.baSync = null; persist(); render(); toast('Scollegato');
+      });
+    },
     getupdate: function () { if (ui.update) N.openUrl(ui.update.url); },
     reparse: function () {
       var files = draft.allegati.slice(), canOcr = N.canOcr();
@@ -1805,6 +1830,7 @@
       if (!t.titolo) t.titolo = (t.argomenti || []).join(' + ') || 'Allenamento';
       if (!t.argomenti.length) t.argomenti = Parser.tagsFromTitle(t.titolo);
       t.modificato = new Date().toISOString();
+      if (t.ba) t.baModificato = true; // modificato a mano: la sincronizzazione non lo sovrascrive più
       if (t.id) {
         var old = byId(t.id);
         (old.allegati || []).forEach(function (a) { if (!t.allegati.some(function (b) { return b.stored === a.stored; })) N.del(a.stored); });
@@ -1833,6 +1859,122 @@
 
   /* ---------- partite da Calendari Basket ---------- */
   var GAMES_URL = 'https://raw.githubusercontent.com/tankizzu/Basket-Calendar/main/app/src/main/assets/www/data.js';
+  /* ---------- collegamento con Basket Archive ---------- */
+  var baRunning = false;
+  function mondayOf(iso) { var x = d(iso), g = (x.getDay() + 6) % 7; x.setDate(x.getDate() - g); return x.getFullYear() + '-' + ('0' + (x.getMonth() + 1)).slice(-2) + '-' + ('0' + x.getDate()).slice(-2); }
+  function addDays(iso, n) { var x = d(iso); x.setDate(x.getDate() + n); return x.getFullYear() + '-' + ('0' + (x.getMonth() + 1)).slice(-2) + '-' + ('0' + x.getDate()).slice(-2); }
+  /** Giorno dell'allenamento: quello in cui l'hai creato, se è un giorno di allenamento, altrimenti il successivo. */
+  function baTrainingDay(iso) { for (var i = 0; i < 7; i++) { var x = addDays(iso, i); if (Parser.weekdayDefaults(x)) return x; } return iso; }
+  function baPost(url, body, cb) { var id = 'b' + Math.random().toString(36).slice(2); waitFor(id).then(function (t) { cb(t != null, t || ''); }); N.post(url, body, id); }
+  function baImage(driveId) { var id = 'i' + Math.random().toString(36).slice(2); var p = waitFor(id); N.fetchImage(BALink.thumbUrl(driveId), id); return p; }
+
+  function syncBA(manual) {
+    if (!BALink.ready()) { if (manual) toast('Collega prima Basket Archive'); return Promise.resolve(); }
+    if (baRunning) { if (manual) toast('Sincronizzazione già in corso'); return Promise.resolve(); }
+    // in automatico al massimo ogni 20 minuti
+    if (!manual && db.baSync && Date.now() - new Date(db.baSync).getTime() < 20 * 60000) return Promise.resolve();
+    baRunning = true; if (manual) toast('Controllo Basket Archive…');
+    var dal = BALink.config().dal || mondayOf(today()), res = { nuovi: 0, agg: 0, legati: 0, tuoi: 0, img: 0, imgKo: 0 }, newOnes = [];
+    return Promise.all([BALink.call(baPost, 'getExercises', ['allenamenti']), BALink.call(baPost, 'getExercises', ['esercizi'])]).then(function (r) {
+      var trs = Array.isArray(r[0]) ? r[0] : [], exOf = BALink.exIndex(Array.isArray(r[1]) ? r[1] : []);
+      trs.forEach(function (rec) {
+        if (!rec || rec.ID == null) return;
+        var day = BALink.recordDate(rec); if (!day || day < dal) return;
+        var c = BALink.convert(rec, exOf), id = String(rec.ID);
+        var t = db.allenamenti.filter(function (x) { return x.ba === id; })[0];
+        if (t) {
+          if (t.baFirma === c.firma) return;
+          if (t.baModificato) { res.tuoi++; return; }
+          baApply(t, c); res.agg++; newOnes.push(t); return;
+        }
+        var date = baTrainingDay(day);
+        // allenamento già presente quel giorno (es. il PDF importato a mano): lo collego invece di duplicarlo
+        var same = db.allenamenti.filter(function (x) { return x.date === date && !x.ba; })[0];
+        if (same) {
+          same.ba = id; same.baFirma = c.firma; res.legati++;
+          if (!(same.blocchi || []).length) { baApply(same, c); newOnes.push(same); }
+          return;
+        }
+        var def = Parser.weekdayDefaults(date) || {};
+        t = { id: uid(), date: date, titolo: c.titolo, squadra: 'U15 Bulldogs', luogo: def.luogo || '', inizio: def.inizio || '', fine: def.fine || '',
+          durata: c.durata || Parser.minutesBetween(def.inizio, def.fine), atleti: '', obiettivo: '', note: '', blocchi: [], argomenti: [], allegati: [],
+          fonte: 'basket-archive', ba: id, creato: new Date().toISOString() };
+        baApply(t, c);
+        db.allenamenti.push(t); res.nuovi++; newOnes.push(t);
+      });
+      db.baSync = new Date().toISOString(); persist();
+      if (res.nuovi || res.agg || res.legati) render();
+      // miniature dei disegni, una alla volta (servono internet; se Drive non le dà, si va avanti senza)
+      return newOnes.reduce(function (p, t) {
+        return p.then(function () { return baImages(t, res); });
+      }, Promise.resolve());
+    }).then(function () {
+      baRunning = false; persist();
+      var msg = [res.nuovi ? res.nuovi + (res.nuovi === 1 ? ' allenamento nuovo' : ' allenamenti nuovi') : '', res.agg ? res.agg + ' aggiornati' : '',
+        res.legati ? res.legati + ' collegati a quelli già presenti' : ''].filter(Boolean).join(', ');
+      if (msg) toast('Basket Archive: ' + msg + (res.imgKo && !res.img ? ' (disegni non disponibili)' : ''));
+      else if (manual) toast('Basket Archive: niente di nuovo' + (res.tuoi ? ' (' + res.tuoi + ' che hai modificato qui restano come sono)' : ''));
+      if (res.nuovi || res.agg || res.img || manual) render();
+    }, function (e) {
+      baRunning = false;
+      if (manual) toast(e && e.message ? e.message : 'Basket Archive non risponde');
+    });
+  }
+  function baApply(t, c) {
+    // tolgo le miniature arrivate prima da Basket Archive
+    (t.blocchi || []).forEach(function (b) { (b.disegni || []).forEach(function (dg) { if (dg.f === 'ba') N.del(dg.s); }); });
+    t.titolo = c.titolo; t.obiettivo = c.obiettivo; if (c.durata) t.durata = c.durata;
+    t.blocchi = c.blocchi.map(function (b) { var x = clone(b); return x; });
+    var tags = Parser.tagsFromTitle(c.titolo);
+    c.fondamentali.forEach(function (f) { if (tags.indexOf(f) < 0) tags.push(f); });
+    t.argomenti = tags.slice(0, 6);
+    t.baFirma = c.firma; t.baAgg = new Date().toISOString(); t.modificato = t.baAgg;
+  }
+  function baImages(t, res) {
+    return (t.blocchi || []).reduce(function (p, b) {
+      var ids = b._img || [];
+      return ids.reduce(function (p2, did) {
+        return p2.then(function () {
+          return baImage(did).then(function (stored) {
+            if (!stored) { res.imgKo++; return; }
+            return loadImage(stored, stored).then(function (im) {
+              var W = 360, H = Math.max(40, Math.round(W * im.naturalHeight / im.naturalWidth));
+              var cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+              var x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.drawImage(im, 0, 0, W, H);
+              var sig = Diagrams.signature(cv), small = N.saveImg(cv.toDataURL('image/jpeg', .85).split(',')[1]);
+              var dg = { s: small || stored, r: sig.r, g: sig.g, f: 'ba' };
+              // lettura automatica del disegno (giocatori, palla, coni, frecce sicure)
+              if (window.DiagramRead) {
+                try {
+                  var W2 = 680, c2 = document.createElement('canvas'); c2.width = W2; c2.height = Math.round(W2 * im.naturalHeight / im.naturalWidth);
+                  var x2 = c2.getContext('2d'); x2.fillStyle = '#fff'; x2.fillRect(0, 0, c2.width, c2.height); x2.drawImage(im, 0, 0, c2.width, c2.height);
+                  var rd = DiagramRead.read(c2); if (rd && rd.testo) dg.l = rd.testo;
+                } catch (e) { /* lettura non riuscita: resta la miniatura */ }
+              }
+              if (small) N.del(stored);
+              (b.disegni = b.disegni || []).push(dg); res.img++;
+            }, function () { N.del(stored); res.imgKo++; });
+          });
+        });
+      }, p).then(function () { delete b._img; });
+    }, Promise.resolve()).then(function () {
+      (t.blocchi || []).forEach(function (b) { delete b._img; delete b._fond; });
+    });
+  }
+  function baCard() {
+    var c = BALink.config(), on = BALink.ready(), n = db.allenamenti.filter(function (t) { return t.ba; }).length;
+    if (!on) return '<div class="card menu"><h3>Basket Archive</h3><p>Gli allenamenti che crei in Basket Archive arrivano qui da soli. Serve il «ponte» di Basket Archive: lo stesso indirizzo e la stessa chiave che usi per collegare l\'app di Basket Archive.</p>' +
+      '<label class="lbl" for="ba-url">Indirizzo del ponte</label><input id="ba-url" type="url" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec" value="' + esc(c.url) + '">' +
+      '<label class="lbl" for="ba-key">Chiave</label><input id="ba-key" type="password" autocomplete="off" placeholder="Chiave del ponte">' +
+      '<label class="lbl" for="ba-dal">Prendi gli allenamenti creati dal</label><input id="ba-dal" type="date" value="' + esc(c.dal || mondayOf(today())) + '">' +
+      '<button class="btn accent block" style="margin-top:12px" data-act="baconnect">Collega e prendi gli allenamenti</button>' +
+      '<p class="hint">Indirizzo e chiave restano solo su questo telefono, non vanno nelle copie di sicurezza. L\'Archivio legge soltanto: in Basket Archive non cambia nulla.</p></div>';
+    return '<div class="card menu"><h3>Basket Archive <span class="count">' + n + '</span></h3><p>Collegato. ' + (db.baSync ? 'Ultimo controllo ' + esc(fmtShort(db.baSync.slice(0, 10))) + ' alle ' + esc(db.baSync.slice(11, 16).replace(/^(\d\d):/, function (m, h) { return (+h) + ':'; })) + '. ' : '') +
+      'Controllo da solo all\'apertura dell\'app. Ogni allenamento va nel giorno in cui l\'hai creato (o nel primo giorno di allenamento dopo): se la data è diversa cambiala con Modifica.</p>' +
+      '<label class="lbl" for="ba-dal">Allenamenti creati dal</label><div class="row2"><input id="ba-dal" type="date" value="' + esc(c.dal || mondayOf(today())) + '"><button class="btn small" data-act="badal">Applica</button></div>' +
+      '<button class="btn accent block" style="margin-top:10px" data-act="basync">Sincronizza ora</button><button class="btn block" style="margin-top:8px" data-act="baoff">Scollega</button></div>';
+  }
+
   function syncGames(manual) {
     if (!manual && db.partiteAgg && Date.now() - Date.parse(db.partiteAgg) < 6 * 3600e3) return;
     if (manual) toast('Aggiorno le partite…');
@@ -1878,7 +2020,7 @@
 
   stack = [{ name: 'lista', params: {} }];
   render();
-  setTimeout(function () { syncGames(false); checkUpdate(false); }, 800);
+  setTimeout(function () { syncGames(false); checkUpdate(false); syncBA(false); }, 800);
   // pallone che rimbalza all'apertura
   (function () {
     var sp = document.getElementById('splash'); if (!sp) return;
